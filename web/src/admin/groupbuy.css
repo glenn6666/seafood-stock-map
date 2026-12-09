@@ -1,0 +1,14 @@
+.groupbuy .gb-toggle{display:inline-flex;align-items:center;gap:6px;font-size:14px}
+.gb-customer .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.gb-item{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid #e3ecec}
+.gb-item.picked{opacity:.6}
+.gb-check{flex:0 0 auto;display:grid;place-items:center;width:44px;height:44px}
+.gb-check input{width:26px;height:26px;cursor:pointer}
+.gb-check input:disabled{cursor:not-allowed}
+.gb-photo{flex:0 0 56px;width:56px;height:56px;object-fit:contain;border:1px solid #dce8e8;border-radius:8px;background:#fff}
+.gb-body{flex:1;min-width:0}
+.gb-title{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.gb-meta{font-size:13px;color:#51666d;margin:2px 0 6px}
+.gb-note{display:flex;gap:8px;flex-wrap:wrap}
+.gb-note input{flex:1 1 180px;min-width:0;min-height:38px}
+.gb-note button{min-height:38px}

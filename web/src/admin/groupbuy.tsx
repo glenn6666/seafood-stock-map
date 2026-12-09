@@ -1,0 +1,81 @@
+import {useMemo,useState} from "react";
+import {inventoryFetch} from "../lib/pages-api";
+import {errorText} from "../lib/api-config";
+import "./groupbuy.css";
+/** 後台「團購查詢」：資料都在 Google 試算表，這裡只是透過 Worker 查詢／勾選／改備註。 */
+export type GbRow={tab:"arrived"|"notArrived";row:number;fp:string;checked:boolean;canTick:boolean;note:string;name:string;item:string;qty:string;price:string;subtotal:string;photo:string;pickedAt:string};
+const TAB_LABEL={arrived:"已到貨",notArrived:"未到貨（預購中）"} as const;
+export const rowKey=(r:Pick<GbRow,"tab"|"row"|"fp">)=>`${r.tab}:${r.row}:${r.fp}`;
+const money=(s:string)=>parseInt(s.replace(/[^\d-]/g,""),10)||0;
+export function groupByCustomer(rows:GbRow[]){
+ const m=new Map<string,GbRow[]>();
+ for(const r of rows){const k=r.name||"（未填姓名）";(m.get(k)??m.set(k,[]).get(k)!).push(r)}
+ return [...m.entries()].sort((a,b)=>a[0].localeCompare(b[0],"zh-Hant")).map(([name,items])=>({name,items:items.sort((a,b)=>a.tab===b.tab?a.row-b.row:a.tab==="arrived"?-1:1)}));
+}
+async function parse(r:Response){let d:any=null;try{d=await r.json()}catch{}return d}
+
+export default function Groupbuy(){
+ const [q,setQ]=useState(""),[rows,setRows]=useState<GbRow[]|null>(null),[loading,setLoading]=useState(false),[msg,setMsg]=useState(""),[err,setErr]=useState(""),
+  [truncated,setTruncated]=useState(false),[showPicked,setShowPicked]=useState(false),[busy,setBusy]=useState<Record<string,boolean>>({}),[drafts,setDrafts]=useState<Record<string,string>>({}),[lastQ,setLastQ]=useState("");
+ async function search(keyword=q){
+  const k=keyword.trim();if(!k){setErr("請輸入客戶名稱");return}
+  setLoading(true);setErr("");setMsg("");
+  try{const r=await inventoryFetch("/api/groupbuy/search?q="+encodeURIComponent(k));
+   if(!r.ok)throw new Error(await errorText(r,"查詢失敗，請稍後再試"));
+   const d=await r.json();setRows(d.rows);setTruncated(!!d.truncated);setDrafts({});setLastQ(k)}
+  catch(e){setErr(e instanceof Error?e.message:"查詢失敗")}finally{setLoading(false)}
+ }
+ const groups=useMemo(()=>groupByCustomer((rows??[]).filter(r=>showPicked||!r.checked)),[rows,showPicked]);
+ const hiddenPicked=(rows??[]).filter(r=>r.checked).length;
+ async function update(r:GbRow,set:{checked?:boolean;note?:string}){
+  const k=rowKey(r);setBusy(b=>({...b,[k]:true}));setErr("");setMsg("");
+  try{
+   const res=await inventoryFetch("/api/groupbuy/update",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tab:r.tab,row:r.row,fp:r.fp,set,expect:{checked:r.checked,note:r.note}})});
+   const d=await parse(res);
+   if(res.ok){const n:GbRow=d.row;setRows(rs=>(rs??[]).map(x=>rowKey(x)===k?n:x));setDrafts(x=>{const c={...x};delete c[k];return c});setMsg(set.checked!==undefined?(set.checked?`已勾選取貨：${r.item}`:`已取消取貨：${r.item}`):`已更新備註：${r.item}`)}
+   else{
+    setErr(d?.error||"儲存失敗，請稍後再試");
+    if(res.status===409&&d?.code==="CONFLICT"&&d.row){setRows(rs=>(rs??[]).map(x=>rowKey(x)===k?d.row:x));setDrafts(x=>{const c={...x};delete c[k];return c})} // 換成試算表目前的內容，捨棄未儲存的草稿
+    else if(res.status===409&&lastQ)await search(lastQ); // 列已移動：重新查詢
+   }
+  }catch{setErr("連線失敗，請稍後再試（這次沒有寫入）")}finally{setBusy(b=>{const c={...b};delete c[k];return c})}
+ }
+ function toggle(r:GbRow){
+  if(r.checked&&!window.confirm(`確定要取消「${r.name}」的「${r.item}」已取貨嗎？`))return;
+  update(r,{checked:!r.checked});
+ }
+ return <main className="admin-page groupbuy">
+  <h1>團購查詢</h1>
+  <p className="admin-hint">查客戶的團購品項，幫客人勾選「已取貨」或修改備註。所有變更會直接同步到團購 Google 試算表（「團購登記表」＝已到貨、「結單未到貨」＝未到貨）。備註含「釋出」或「多」的未取貨品項，會出現在顧客查詢頁的現貨專區，請小心修改。</p>
+  <form className="admin-filter" onSubmit={e=>{e.preventDefault();search()}}>
+   <input aria-label="客戶名稱" placeholder="輸入客戶名稱（可只輸入一部分）" value={q} onChange={e=>setQ(e.target.value)} autoCapitalize="none"/>
+   <button disabled={loading}>{loading?"查詢中…":"查詢"}</button>
+   {rows&&<button type="button" disabled={loading} onClick={()=>search(lastQ)}>重新整理</button>}
+   <label className="gb-toggle"><input type="checkbox" checked={showPicked} onChange={e=>setShowPicked(e.target.checked)}/>顯示已取貨{hiddenPicked&&!showPicked?`（${hiddenPicked}）`:""}</label>
+  </form>
+  {err&&<p role="alert" className="admin-error">{err}</p>}
+  {msg&&<p className="admin-msg" role="status">{msg}</p>}
+  {truncated&&<p className="admin-msg warn">符合的資料太多，只顯示前一部分，請輸入更完整的名稱。</p>}
+  {rows&&!groups.length&&<p>{rows.length?"這位客戶沒有待取貨品項。可勾選上方「顯示已取貨」查看已取貨的紀錄。":"查無符合的客戶。"}</p>}
+  <div className="admin-list">{groups.map(g=>{
+   const due=g.items.filter(r=>r.tab==="arrived"&&!r.checked).reduce((s,r)=>s+money(r.subtotal||r.price),0);
+   return <section key={g.name} className="admin-card gb-customer">
+    <div className="row"><strong>{g.name}</strong><span className="tag">{g.items.length} 項</span>{due>0&&<span className="tag">已到貨待取 NT${due.toLocaleString()}</span>}</div>
+    {g.items.map(r=>{const k=rowKey(r),b=!!busy[k],draft=drafts[k]??r.note,dirty=draft.trim()!==r.note;
+     return <div key={k} className={"gb-item"+(r.checked?" picked":"")}>
+      <label className="gb-check" title={r.canTick?"已取貨":"預購中，到貨後才能勾選"}>
+       <input type="checkbox" checked={r.checked} disabled={b||!r.canTick} onChange={()=>toggle(r)} aria-label={`${r.item} 已取貨`}/>
+      </label>
+      {r.photo&&<img className="gb-photo" src={r.photo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e=>{e.currentTarget.style.display="none"}}/>}
+      <div className="gb-body">
+       <div className="gb-title"><strong>{r.item}</strong><span className={"tag"+(r.tab==="notArrived"?" warn":"")}>{TAB_LABEL[r.tab]}</span>{r.checked&&<span className="tag">已取貨{r.pickedAt?` ${r.pickedAt}`:""}</span>}</div>
+       <div className="gb-meta">數量 {r.qty||"-"}　單價 {r.price||"-"}　小計 {r.subtotal||"-"}</div>
+       <div className="gb-note">
+        <input aria-label="備註" placeholder="備註" maxLength={200} value={draft} disabled={b} onChange={e=>setDrafts(d=>({...d,[k]:e.target.value}))} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing&&dirty){e.preventDefault();update(r,{note:draft})}}}/>
+        <button disabled={b||!dirty} onClick={()=>update(r,{note:draft})}>{b?"儲存中…":"儲存備註"}</button>
+       </div>
+      </div>
+     </div>})}
+   </section>})}</div>
+ </main>;
+}
