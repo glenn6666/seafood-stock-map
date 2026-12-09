@@ -297,7 +297,7 @@ export default function ShrimpGame({origin,onClose}:{origin:string;onClose:()=>v
     <div className="hero-art" aria-hidden><CuteArt name="crab" className="m m-crab"/><Sprite name="bucket" kind="shrimp" className="m m-bucket"/><Sprite name="shrimp" className="m m-shrimp"/><CuteArt name="lobster" className="m m-lobster"/><i className="spark s1">✦</i><i className="spark s2">✧</i><i className="spark s3">✦</i><span className="bubble-tag">一起來玩！</span></div>
     <div className="hero-facts"><div><b>{T.seconds}<small>秒</small></b><span>限時挑戰</span></div><div><b>∞</b><span>不限捕獲數</span></div><div><b>0<small>元</small></b><span>免費遊玩</span></div></div>
    </section>
-   <GameVoucherWallet origin={origin}/><GameLeaderboard origin={origin} target={target} refresh={boardRefresh}/>
+   <GameVoucherWallet origin={origin}/><GameLeaderboard origin={origin} refresh={boardRefresh}/>
    <p className="game-step"><i>1</i>選要抓什麼</p>
    <div className="pick-row" role="radiogroup" aria-label="目標">{(Object.keys(TARGETS) as TargetId[]).map(id=><button key={id} type="button" role="radio" aria-checked={target===id} className={"pick"+(target===id?" on":"")} onClick={()=>setTarget(id)}><Sprite className="pick-icon" name={id} emoji={TARGETS[id].icon}/><b>{TARGETS[id].name}</b><small>每隻 {pointsPerCatch(id,tool)} 分</small></button>)}</div>
    <p className="game-step"><i>2</i>選工具</p>
@@ -350,7 +350,7 @@ export default function ShrimpGame({origin,onClose}:{origin:string;onClose:()=>v
    <div className="result-score"><Sprite name={target} className="result-ico" caught/><b>{s.caught}</b><small>隻{T.name} · {K.name}</small></div><p className="game-rule">撈到鞋子 {s.boots} 次，扣 {s.boots*BOOT_PENALTY} 分，積分最低 0 分。</p>
    {passed?<GameVoucherWallet origin={origin} gameId={s.gameId} playerId={playerId} eligible/>:!msg&&<p className="game-rule">這局抓到 {s.caught} 隻{T.name}；達到 2000 分（含），加入 LINE 社群並填暱稱即可扭蛋，同一暱稱每天限一次；95% 折價券、5% 神秘小禮。</p>}
    {s.caught>0&&nickname.trim()&&!msg&&<p className="game-rule">已記錄本局積分，每個分類保留你的最高分。</p>}
-   <GameLeaderboard origin={origin} target={target} refresh={boardRefresh}/>
+   <GameLeaderboard origin={origin} refresh={boardRefresh}/>
    {msg&&<p className="err">{msg}</p>}
    <button type="button" className="primary grow btn-teal" onClick={returnHome}>回遊戲首頁</button>
   </div></div>}

@@ -7,7 +7,7 @@
 .game-leaderboard .rank-number{display:grid;place-items:center;flex:0 0 28px;height:28px;border-radius:50%;background:#fff09a}
 .game-leaderboard li>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .game-leaderboard li>span strong{font-size:15px}
-.game-leaderboard li>span small{display:block;color:#547381;font-size:12px}
+.game-leaderboard li>span small{display:block;color:#547381;font-size:14px;line-height:1.6}
 .game-leaderboard li>b:last-child{white-space:nowrap;font-size:17px}
 .game-nickname{display:block;border:1px solid #b7d5df;border-radius:12px;background:#edf8ff;padding:14px;margin:16px 0;font-weight:700;color:#204b60}
 .game-nickname input{display:block;box-sizing:border-box;width:100%;min-height:44px;border:1px solid #7ba6b8;border-radius:8px;background:white;color:#204b60;font:inherit;font-size:16px;padding:10px;margin:8px 0}

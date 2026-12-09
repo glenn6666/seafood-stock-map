@@ -1,4 +1,5 @@
 import {getCatalog,catalogAdmin} from './catalog';
+import {gameLeaderboard} from './game-leaderboard';
 import {claimGameVoucher,gameVoucherStatus,gameVoucherAdmin} from './game-vouchers';
 import {isAllowedOrigin} from './allowed-origin';
 import {storagePhotos,photoSections,normalizePhotoId} from "../web/src/lib/storage-photos";
@@ -238,15 +239,6 @@ async function gameFinish(env:Env,request:Request,b:any){
  if(!r.meta.changes)throw new HttpError(409,"這局已經結束了，請再玩一局");
  return {won:passed,eligible:passed,score,caught:b.caught};
 }
-async function gameLeaderboard(env:Env,target:string){
- if(!Object.hasOwn(TARGETS,target))throw new HttpError(400,'排行榜分類不正確');
- const {results}=await env.DB.prepare(`WITH best AS (
-  SELECT *,ROW_NUMBER() OVER(PARTITION BY player_hash ORDER BY score DESC,created_at,id) AS best_run FROM game_scores WHERE target=? AND rule_version=?
- ), ranked AS (
-  SELECT nickname,tool,score,caught,elapsed_sec AS seconds,created_at AS achievedAt,RANK() OVER(ORDER BY score DESC) AS rank FROM best WHERE best_run=1
- ) SELECT rank,nickname,tool,score,caught,seconds,achievedAt FROM ranked ORDER BY score DESC,achievedAt,nickname LIMIT 10`).bind(target,GAME_RULE_VERSION).all();
- return {target,entries:results,limit:10};
-}
 const checkCode=(c:unknown)=>{if(typeof c!=="string"||!/^SHRIMP-[A-Za-z0-9_-]{20,40}$/.test(c))throw new HttpError(400,"優惠碼格式不正確");return c};
 async function loadCoupon(env:Env,code:string){
  const c=await env.DB.prepare("SELECT * FROM coupons WHERE code_hash=?").bind(await sha256(code)).first<any>();
@@ -469,7 +461,12 @@ async function route(request:Request,env:Env,url:URL):Promise<unknown>{
  if(p==="/api/public/game/finish"&&m==="POST")return gameFinish(env,request,await readJson(request));
  if(p==='/api/public/game/vouchers/claim'&&m==='POST'){await rateLimit(env,request,'lookup');return claimGameVoucher(env,await readJson(request))}
  if(p==='/api/public/game/vouchers/status'&&m==='POST'){await rateLimit(env,request,'lookup');return gameVoucherStatus(env,await readJson(request))}
- if(p==='/api/public/game/leaderboard'&&m==='GET'){await rateLimit(env,request,'lookup');return gameLeaderboard(env,url.searchParams.get('target')??'shrimp')}
+ if(p==='/api/public/game/leaderboard'&&m==='GET'){
+  await rateLimit(env,request,'lookup');
+  const target=url.searchParams.get('target');
+  if(target&&target!=='all'&&!Object.hasOwn(TARGETS,target))throw new HttpError(400,'排行榜分類不正確');
+  return gameLeaderboard(env.DB);
+ }
  if(p==="/api/public/coupons/check"&&m==="POST"){await rateLimit(env,request,"lookup");return couponCheck(env,await readJson(request))}
  const lk=p.match(/^\/api\/public\/orders\/([A-Za-z0-9_-]{20,64})$/);
  if(lk&&m==="GET"){
