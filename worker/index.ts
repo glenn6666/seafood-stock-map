@@ -4,6 +4,7 @@ import {isAllowedOrigin} from './allowed-origin';
 import {storagePhotos,photoSections,normalizePhotoId} from "../web/src/lib/storage-photos";
 import {catalogPrice} from "../web/src/lib/catalog";
 import {ledgerRoute} from "./ledger";
+import {groupbuyRoute,type GroupbuyEnv} from "./groupbuy";
 import {publicDineMenu,publicDinePhoto,createDineOrder,dineAdminRoute,uploadDinePhoto} from "./dine";
 import {isValidImageUrl} from "../web/src/lib/dine-menu";
 import {COUPON_SCOPE,COUPON_RULE,storeCouponSubtotal} from '../web/src/lib/coupon-policy';
@@ -540,6 +541,7 @@ async function route(request:Request,env:Env,url:URL):Promise<unknown>{
  if(p==="/api/dine-catalog")return catalogAdmin(request,env,actor);
  if(p==="/api/dine-menu"||p.startsWith("/api/dine-menu/"))return dineAdminRoute(request,env,url,actor,readJson);
  if(p.startsWith("/api/ledger/"))return ledgerRoute(request,env,url,actor);
+ if(p.startsWith("/api/groupbuy/"))return groupbuyRoute(request,env as GroupbuyEnv,url,requireRole(actor,"admin","staff"),readJson);
  if(p==="/api/export/bookkeeping"&&m==="GET")return bookkeepingExport(env,requireRole(actor,"admin"),url);
  if(p==="/api/export/bookkeeping/mark"&&m==="POST"){const a=requireRole(actor,"admin");return markExported(env,a,await readJson(request))}
  if(p==="/api/users"&&m==="GET"){requireRole(actor,"admin");return listUsers(env)}

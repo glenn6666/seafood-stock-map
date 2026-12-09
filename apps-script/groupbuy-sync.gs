@@ -1,0 +1,211 @@
+/**
+ * 安星水產「團購查詢」同步腳本（Google Apps Script，綁定在團購試算表上）
+ *
+ * 用途：讓後台「團購查詢」頁，透過 Cloudflare Worker 安全地查詢、勾選取貨、修改備註。
+ * 安全：
+ *  - 共用密鑰（SECRET）只放在這個腳本的「指令碼屬性」，不寫在程式碼裡，也不進 GitHub。
+ *  - 只有 Worker 知道密鑰；Worker 會先驗證後台管理員／店員登入，才會呼叫這裡。
+ *  - 只會改 A 欄（勾選）、B 欄（備註）、P 欄（取貨時間，只在「團購登記表」），其他欄位一律不動。
+ *  - 每次寫入前會重新核對該列的「客戶＋品項＋數量＋金額」與目前的勾選／備註；
+ *    列被排序或有人同時改過，就拒絕寫入並回報衝突，不會寫錯列。
+ */
+
+// ===== 設定（欄位位置：A=1）=====
+var GB = {
+  TABS: {
+    arrived:    { gid: 1505777704, label: '已到貨', pickupCol: 16 }, // 「團購登記表」，P 欄＝取貨時間
+    notArrived: { gid: 1460314999, label: '未到貨', pickupCol: 0 }   // 「結單未到貨」
+  },
+  COL: { CHECK: 1, NOTE: 2, NAME: 3, ITEM: 4, QTY: 5, PRICE: 6, SUBTOTAL: 13, PHOTO: 14 },
+  FIRST_ROW: 2,
+  LAST_COL: 16,           // 讀到 P 欄
+  MAX_ROWS: 300,          // 單次查詢最多回傳幾列
+  MAX_NOTE: 200,
+  LOG_SHEET: '團購查詢紀錄',
+  TZ: 'Asia/Taipei'
+};
+
+function doGet() {
+  return gbJson_({ ok: true, service: 'groupbuy-sync' });
+}
+
+function doPost(e) {
+  try {
+    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var secret = PropertiesService.getScriptProperties().getProperty('SECRET');
+    if (!secret || secret.length < 16) return gbJson_({ ok: false, code: 'NOT_CONFIGURED', error: '腳本尚未設定 SECRET' });
+    if (!gbSame_(String(body.secret || ''), secret)) return gbJson_({ ok: false, code: 'FORBIDDEN', error: '密鑰不正確' });
+    if (body.action === 'ping') return gbJson_({ ok: true });
+    if (body.action === 'search') return gbJson_(gbSearch_(String(body.q || '')));
+    if (body.action === 'update') return gbJson_(gbUpdate_(body));
+    return gbJson_({ ok: false, code: 'BAD_ACTION', error: '不支援的動作' });
+  } catch (err) {
+    return gbJson_({ ok: false, code: 'ERROR', error: String(err && err.message || err) });
+  }
+}
+
+/**
+ * 一次性設定：產生共用密鑰並存進「指令碼屬性」。在編輯器選 setupSecret → 執行 → 到「執行記錄」複製密鑰，
+ * 貼到 Cloudflare Worker 的 GROUPBUY_SECRET。重跑會換新密鑰（舊密鑰立刻失效，Worker 也要一起更新）。
+ */
+function setupSecret() {
+  var s = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  PropertiesService.getScriptProperties().setProperty('SECRET', s);
+  Logger.log('GROUPBUY_SECRET = ' + s);
+}
+
+// ===== 工具 =====
+function gbJson_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+function gbSame_(a, b) {
+  if (a.length !== b.length) return false;
+  var d = 0;
+  for (var i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+function gbSheet_(tab) {
+  var cfg = GB.TABS[tab];
+  if (!cfg) throw new Error('不明的分頁');
+  var sheets = SpreadsheetApp.getActiveSpreadsheet().getSheets();
+  for (var i = 0; i < sheets.length; i++) if (sheets[i].getSheetId() === cfg.gid) return sheets[i];
+  throw new Error('找不到分頁（' + cfg.label + '）');
+}
+function gbText_(v) { return String(v === null || v === undefined ? '' : v).trim(); }
+/** 列的指紋：客戶、品項、數量、金額（用顯示文字）。 */
+function gbFp_(row) {
+  var c = GB.COL;
+  return [row[c.NAME - 1], row[c.ITEM - 1], row[c.QTY - 1], row[c.PRICE - 1]].map(gbText_).join('\u001f');
+}
+function gbIsChecked_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
+
+/** 讀指定列（1 起算）→ 物件。values 用於勾選（布林），display 用於其餘文字。 */
+function gbReadRow_(sheet, tab, rowNo) {
+  var rg = sheet.getRange(rowNo, 1, 1, GB.LAST_COL);
+  var vals = rg.getValues()[0], disp = rg.getDisplayValues()[0], c = GB.COL, cfg = GB.TABS[tab];
+  var dv = sheet.getRange(rowNo, c.CHECK).getDataValidation();
+  var canTick = !!dv && dv.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX;
+  return {
+    tab: tab, row: rowNo,
+    fp: gbFp_(disp),
+    checked: gbIsChecked_(vals[c.CHECK - 1]),
+    canTick: canTick,
+    note: gbText_(disp[c.NOTE - 1]),
+    name: gbText_(disp[c.NAME - 1]),
+    item: gbText_(disp[c.ITEM - 1]),
+    qty: gbText_(disp[c.QTY - 1]),
+    price: gbText_(disp[c.PRICE - 1]),
+    subtotal: gbText_(disp[c.SUBTOTAL - 1]),
+    photo: gbText_(disp[c.PHOTO - 1]),
+    pickedAt: cfg.pickupCol ? gbText_(disp[cfg.pickupCol - 1]) : ''
+  };
+}
+
+/** 在姓名欄（C）找包含關鍵字的列號（不分大小寫）。exact=true 時要整格相符。 */
+function gbFindRows_(sheet, text, exact) {
+  var last = sheet.getMaxRows();
+  if (last < GB.FIRST_ROW) return [];
+  var range = sheet.getRange(GB.FIRST_ROW, GB.COL.NAME, last - GB.FIRST_ROW + 1, 1);
+  var found = range.createTextFinder(text).matchCase(false).matchEntireCell(!!exact).findAll();
+  var rows = found.map(function (r) { return r.getRow(); });
+  rows.sort(function (a, b) { return a - b; });
+  return rows;
+}
+
+// ===== 查詢 =====
+function gbSearch_(q) {
+  q = gbText_(q);
+  if (!q) return { ok: false, code: 'BAD_QUERY', error: '請輸入客戶名稱' };
+  if (q.length > 60) return { ok: false, code: 'BAD_QUERY', error: '關鍵字過長' };
+  var out = [], truncated = false;
+  ['arrived', 'notArrived'].forEach(function (tab) {
+    var sheet = gbSheet_(tab);
+    gbFindRows_(sheet, q, false).forEach(function (rowNo) {
+      if (out.length >= GB.MAX_ROWS) { truncated = true; return; }
+      var r = gbReadRow_(sheet, tab, rowNo);
+      if (!r.name || !r.item) return;           // 空白列、公告列略過
+      if (r.note === '公告') return;
+      out.push(r);
+    });
+  });
+  return { ok: true, rows: out, truncated: truncated };
+}
+
+// ===== 修改 =====
+/**
+ * body: { tab, row, fp, expect:{checked,note}, set:{checked?,note?}, actor }
+ * 先在原列號驗指紋；不符時只在「整欄姓名相同且指紋完全相同、且唯一」的情況下改用新列號，否則拒絕。
+ */
+function gbUpdate_(b) {
+  var tab = String(b.tab || '');
+  if (!GB.TABS[tab]) return { ok: false, code: 'BAD_TAB', error: '不明的分頁' };
+  var rowNo = Number(b.row), fp = String(b.fp || ''), set = b.set || {}, expect = b.expect || {};
+  if (!(rowNo >= GB.FIRST_ROW) || !fp) return { ok: false, code: 'BAD_ROW', error: '缺少列資訊，請重新查詢' };
+  var wantCheck = typeof set.checked === 'boolean', wantNote = typeof set.note === 'string';
+  if (!wantCheck && !wantNote) return { ok: false, code: 'NOTHING', error: '沒有要修改的內容' };
+  var note = null;
+  if (wantNote) {
+    note = String(set.note).replace(/[\r\n\t]+/g, ' ').trim();
+    if (note.length > GB.MAX_NOTE) return { ok: false, code: 'BAD_NOTE', error: '備註過長（上限 ' + GB.MAX_NOTE + ' 字）' };
+    if (note === '公告') return { ok: false, code: 'BAD_NOTE', error: '「公告」是顧客查詢頁的跑馬燈用詞，請直接在試算表設定' };
+    if (/^[=+\-@]/.test(note)) note = ' ' + note;   // 避免被當成公式
+  }
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { ok: false, code: 'BUSY', error: '試算表忙碌中，請稍後再試' };
+  try {
+    var sheet = gbSheet_(tab), cfg = GB.TABS[tab];
+    var cur = rowNo <= sheet.getMaxRows() ? gbReadRow_(sheet, tab, rowNo) : null;
+    if (!cur || cur.fp !== fp) {
+      // 列可能被排序或插入／刪除：找同客戶、同指紋、且唯一的列
+      var name = fp.split('\u001f')[0], hits = [];
+      if (name) gbFindRows_(sheet, name, true).forEach(function (n) {
+        var r = gbReadRow_(sheet, tab, n);
+        if (r.fp === fp) hits.push(r);
+      });
+      if (hits.length !== 1) return { ok: false, code: 'ROW_MOVED', error: '試算表內容已變動，找不到唯一對應的那一列，請重新查詢後再操作' };
+      cur = hits[0];
+    }
+    // 樂觀鎖：畫面上看到的值要和試算表目前一致
+    if (wantCheck && typeof expect.checked === 'boolean' && cur.checked !== expect.checked)
+      return { ok: false, code: 'CONFLICT', error: '這筆的勾選狀態剛被別人改過，已更新為最新狀態', row: cur };
+    if (wantNote && typeof expect.note === 'string' && cur.note !== gbText_(expect.note))
+      return { ok: false, code: 'CONFLICT', error: '這筆的備註剛被別人改過，已更新為最新狀態', row: cur };
+    if (wantCheck && !cur.canTick) return { ok: false, code: 'NO_CHECKBOX', error: '這一列沒有勾選方塊（預購中品項請等到貨後在「已到貨」勾選）', row: cur };
+
+    var c = GB.COL, before = { checked: cur.checked, note: cur.note };
+    if (wantNote && note !== cur.note) sheet.getRange(cur.row, c.NOTE).setValue(note);
+    if (wantCheck && set.checked !== cur.checked) {
+      sheet.getRange(cur.row, c.CHECK).setValue(set.checked);
+      // 程式寫入不會觸發試算表原本的 onEdit，所以這裡自己補上取貨時間（與顧客查詢頁的「最近已取貨」相容）
+      if (cfg.pickupCol) {
+        var cell = sheet.getRange(cur.row, cfg.pickupCol);
+        if (set.checked) cell.setValue(Utilities.formatDate(new Date(), GB.TZ, 'yyyy/MM/dd HH:mm'));
+        else cell.clearContent();
+      }
+    }
+    SpreadsheetApp.flush();
+    var after = gbReadRow_(sheet, tab, cur.row);
+    gbLog_(b.actor, tab, cur, before, { checked: after.checked, note: after.note });
+    return { ok: true, row: after };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** 寫一筆紀錄到「團購查詢紀錄」分頁（沒有就建立）。紀錄失敗不影響主要動作。 */
+function gbLog_(actor, tab, cur, before, after) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(GB.LOG_SHEET);
+    if (!sh) {
+      sh = ss.insertSheet(GB.LOG_SHEET);
+      sh.appendRow(['時間', '操作人', '分頁', '列', '客戶', '品項', '勾選（前→後）', '備註（前→後）']);
+      sh.setFrozenRows(1);
+    }
+    sh.appendRow([
+      Utilities.formatDate(new Date(), GB.TZ, 'yyyy/MM/dd HH:mm:ss'), String(actor || '').slice(0, 60),
+      GB.TABS[tab].label, cur.row, cur.name, cur.item,
+      before.checked + ' → ' + after.checked, before.note + ' → ' + after.note
+    ]);
+  } catch (err) { console.error('log failed: ' + err); }
+}

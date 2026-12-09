@@ -1,0 +1,118 @@
+// 團購查詢：測 Apps Script 的列比對／衝突保護（用假試算表，不連 Google），以及 Worker 路由的驗證與轉送。
+// 用法：node tests/groupbuy.test.mjs（不需要任何金鑰，也不會寫入真正的試算表）
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+
+// ---------- 假試算表 ----------
+class FakeSheet{
+ constructor(id,rows,{checkbox=true}={}){this.id=id;this.data=rows;this.checkbox=checkbox}
+ getSheetId(){return this.id}
+ getMaxRows(){return this.data.length}
+ getRange(r,c,nr=1,nc=1){const s=this;
+  const cell=(i,j)=>{const row=s.data[r-1+i]??[];return row[c-1+j]};
+  return {
+   getRow:()=>r,
+   getValues:()=>Array.from({length:nr},(_,i)=>Array.from({length:nc},(_,j)=>cell(i,j)??"")),
+   getDisplayValues:()=>Array.from({length:nr},(_,i)=>Array.from({length:nc},(_,j)=>String(cell(i,j)??""))),
+   setValue:v=>{(s.data[r-1]??=[])[c-1]=v;s.writes.push([r,c,v])},
+   clearContent:()=>{(s.data[r-1]??=[])[c-1]="";s.writes.push([r,c,""])},
+   getDataValidation:()=>s.checkbox&&c===1?{getCriteriaType:()=>"CHECKBOX"}:null,
+   createTextFinder:text=>{let exact=false,cs=true;const f={matchCase:v=>(cs=v,f),matchEntireCell:v=>(exact=v,f),
+    findAll:()=>{const out=[];for(let i=0;i<nr;i++){const v=String(cell(i,0)??"");const a=cs?v:v.toLowerCase(),t=cs?text:text.toLowerCase();if(exact?a===t:a.includes(t))out.push({getRow:()=>r+i})}return out}};return f}
+  }}
+ get writes(){return this._w??=[]}
+}
+function loadScript(sheets,props={SECRET:"s".repeat(20)}){
+ const ss={sheets,getSheets:()=>sheets,getSheetByName:n=>sheets.find(s=>s.name===n)??null,
+  insertSheet:n=>{const s=new FakeSheet(999,[]);s.name=n;s.appendRow=r=>s.data.push(r);s.setFrozenRows=()=>{};sheets.push(s);return s}};
+ const ctx={console,JSON,Number,String,Boolean,Array,Math,Date,Error,
+  SpreadsheetApp:{getActiveSpreadsheet:()=>ss,flush(){},DataValidationCriteria:{CHECKBOX:"CHECKBOX"}},
+  ContentService:{MimeType:{JSON:"json"},createTextOutput:t=>({t,setMimeType(){return this}})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]??null})},
+  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
+  Utilities:{formatDate:()=>"2026/12/09 18:30"}};
+ vm.createContext(ctx);vm.runInContext(readFileSync(new URL("../apps-script/groupbuy-sync.gs",import.meta.url),"utf8"),ctx);
+ return {ss,post:body=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({secret:props.SECRET,...body})}}).t),raw:b=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify(b)}}).t)};
+}
+const H=["","備註","","品項","數量","金額","小計","照片","","","","","小計","","",""];
+const mk=(chk,note,name,item,qty,price,photo="",picked="")=>[chk,note,name,item,qty,price,"","","","","","",price,photo,"",picked];
+function fixture(){
+ const arrived=new FakeSheet(1505777704,[H,mk(false,"","@測試甲","蝦","1","$95"),mk(false,"","@測試乙","蝦","1","$95"),mk(true,"","@測試甲","魚","2","$100","https://x.test/a.jpg","2026/12/02 15:54"),mk(false,"","@測試甲","蝦","1","$95")]);
+ const notArr=new FakeSheet(1460314999,[["狀態","備註"],["","未到貨","@測試甲","蟹","1","$300"]],{checkbox:false});
+ return {arrived,notArr,...loadScript([arrived,notArr])};
+}
+const results=[];async function t(n,fn){try{await fn();results.push(["✅",n])}catch(e){results.push(["❌",n+"："+e.stack])}}
+
+// ---------- Apps Script ----------
+await t("密鑰不對或沒設定就拒絕",()=>{const f=fixture();assert.equal(f.raw({action:"search",q:"測試",secret:"wrong"}).code,"FORBIDDEN");assert.equal(f.raw({action:"search",q:"測試"}).code,"FORBIDDEN");
+ const g=loadScript([],{});assert.equal(g.raw({action:"ping",secret:"x"}).code,"NOT_CONFIGURED")});
+await t("查詢：兩個分頁、不分大小寫、含列號與勾選方塊資訊",()=>{const f=fixture();const r=f.post({action:"search",q:"測試甲"});assert.equal(r.ok,true);
+ assert.equal(r.rows.length,4);assert.deepEqual(r.rows.map(x=>[x.tab,x.row]),[["arrived",2],["arrived",4],["arrived",5],["notArrived",2]]);
+ assert.equal(r.rows[1].checked,true);assert.equal(r.rows[1].pickedAt,"2026/12/02 15:54");assert.equal(r.rows[1].photo,"https://x.test/a.jpg");
+ assert.equal(r.rows[0].canTick,true);assert.equal(r.rows[3].canTick,false);assert.equal(f.post({action:"search",q:"   "}).ok,false)});
+await t("勾選：只改 A 欄與 P 欄（取貨時間），其他不動",()=>{const f=fixture();const row=f.post({action:"search",q:"測試乙"}).rows[0];
+ const r=f.post({action:"update",tab:"arrived",row:row.row,fp:row.fp,expect:{checked:false,note:""},set:{checked:true},actor:"小王"});
+ assert.equal(r.ok,true);assert.equal(r.row.checked,true);assert.equal(r.row.pickedAt,"2026/12/09 18:30");
+ assert.deepEqual(f.arrived.writes.map(w=>[w[0],w[1]]),[[3,1],[3,16]]);
+ const u=f.post({action:"update",tab:"arrived",row:3,fp:row.fp,expect:{checked:true,note:""},set:{checked:false}});assert.equal(u.ok,true);assert.equal(f.arrived.data[2][15],"")});
+await t("排序後列號改變：指紋唯一時改寫到新的那一列；不會寫到舊列號",()=>{const f=fixture();const row=f.post({action:"search",q:"測試乙"}).rows[0];
+ const [h,a,b,...rest]=f.arrived.data;f.arrived.data=[h,b,a,...rest]; // 甲乙對調
+ const r=f.post({action:"update",tab:"arrived",row:row.row,fp:row.fp,expect:{checked:false,note:""},set:{checked:true}});
+ assert.equal(r.ok,true);assert.equal(r.row.row,2);assert.equal(f.arrived.data[1][2],"@測試乙");assert.equal(f.arrived.data[1][0],true);assert.equal(f.arrived.data[2][0],false)});
+await t("指紋重複（同客戶同品項同數量同金額有兩列）且列移動：拒絕，不亂寫",()=>{const f=fixture();const rows=f.post({action:"search",q:"測試甲"}).rows;const dup=rows[0]; // 第 2 列與第 5 列相同
+ f.arrived.data.splice(1,0,["", "", "", "", "", ""]); // 插入一列，原列號全部錯位
+ const r=f.post({action:"update",tab:"arrived",row:dup.row,fp:dup.fp,expect:{checked:false,note:""},set:{checked:true}});
+ assert.equal(r.ok,false);assert.equal(r.code,"ROW_MOVED");assert.equal(f.arrived.writes.length,0)});
+await t("原列號指紋相符就直接寫（即使有同樣內容的列）",()=>{const f=fixture();const dup=f.post({action:"search",q:"測試甲"}).rows[2]; // 第 5 列
+ const r=f.post({action:"update",tab:"arrived",row:dup.row,fp:dup.fp,expect:{checked:false,note:""},set:{note:"已付"}});assert.equal(r.ok,true);assert.equal(f.arrived.data[4][1],"已付");assert.equal(f.arrived.data[1][1],"")});
+await t("別人剛改過（勾選／備註與畫面不一致）→ CONFLICT 並回傳最新列，不寫入",()=>{const f=fixture();const row=f.post({action:"search",q:"測試乙"}).rows[0];
+ f.arrived.data[2][1]="別人寫的";
+ const r=f.post({action:"update",tab:"arrived",row:row.row,fp:row.fp,expect:{checked:false,note:""},set:{note:"我寫的"}});
+ assert.equal(r.code,"CONFLICT");assert.equal(r.row.note,"別人寫的");assert.equal(f.arrived.writes.length,0);
+ f.arrived.data[2][0]=true;const r2=f.post({action:"update",tab:"arrived",row:row.row,fp:row.fp,expect:{checked:false,note:"別人寫的"},set:{checked:true}});assert.equal(r2.code,"CONFLICT")});
+await t("內容被改掉（品項不同）→ ROW_MOVED",()=>{const f=fixture();const row=f.post({action:"search",q:"測試乙"}).rows[0];f.arrived.data[2][3]="別的品項";
+ assert.equal(f.post({action:"update",tab:"arrived",row:row.row,fp:row.fp,expect:{checked:false,note:""},set:{checked:true}}).code,"ROW_MOVED")});
+await t("未到貨分頁沒有勾選方塊：不能勾，但可以改備註（不寫 P 欄）",()=>{const f=fixture();const row=f.post({action:"search",q:"測試甲"}).rows[3];
+ const bad=f.post({action:"update",tab:"notArrived",row:row.row,fp:row.fp,expect:{checked:false,note:"未到貨"},set:{checked:true}});assert.equal(bad.code,"NO_CHECKBOX");assert.equal(f.notArr.writes.length,0);
+ const ok=f.post({action:"update",tab:"notArrived",row:row.row,fp:row.fp,expect:{checked:false,note:"未到貨"},set:{note:"訂金已付"}});assert.equal(ok.ok,true);assert.deepEqual(f.notArr.writes.map(w=>[w[0],w[1]]),[[2,2]])});
+await t("備註：公式字元不會變公式、不能設成「公告」、過長拒絕；換行變空白",()=>{const f=fixture();const row=f.post({action:"search",q:"測試乙"}).rows[0];
+ const go=note=>f.post({action:"update",tab:"arrived",row:row.row,fp:row.fp,expect:{},set:{note}});
+ assert.equal(go("公告").code,"BAD_NOTE");assert.equal(go("x".repeat(201)).code,"BAD_NOTE");
+ assert.equal(go("=HYPERLINK(\"x\")").ok,true);assert.ok(f.arrived.data[2][1].startsWith(" ="));
+ assert.equal(go("a\nb").ok,true);assert.equal(f.arrived.data[2][1],"a b")});
+await t("每次修改都寫入「團購查詢紀錄」",()=>{const f=fixture();const row=f.post({action:"search",q:"測試乙"}).rows[0];
+ f.post({action:"update",tab:"arrived",row:row.row,fp:row.fp,expect:{},set:{checked:true},actor:"小王（店員）"});
+ const log=f.ss.getSheetByName("團購查詢紀錄");assert.ok(log);assert.equal(log.data.length,2);assert.equal(log.data[1][1],"小王（店員）");assert.match(log.data[1][6],/false → true/)});
+
+// ---------- Worker 路由 ----------
+const src=readFileSync(new URL("../worker/groupbuy.ts",import.meta.url),"utf8").replace(/import \{HttpError,type Env,type Actor\} from "\.\/index";/,
+ 'class HttpError extends Error{constructor(status,message,extra={}){super(message);this.status=status;this.extra=extra}}');
+const js=ts.transpileModule(src.replace("type GroupbuyEnv=Env&","type GroupbuyEnv=any&").replace(/:Actor/g,":any").replace(/:Env/g,":any"),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {groupbuyRoute}=await import("data:text/javascript;charset=utf-8,"+encodeURIComponent(js));
+const env={GROUPBUY_SCRIPT_URL:"https://script.google.com/macros/s/"+"A".repeat(40)+"/exec",GROUPBUY_SECRET:"k".repeat(24)};
+const staff={kind:"user",role:"staff",username:"clerk",id:"1"};
+const call=async(method,path,body,e=env,fetcher)=>{const calls=[];const doFetch=fetcher??(async(u,i)=>{calls.push([u,JSON.parse(i.body)]);return new Response(JSON.stringify({ok:true,rows:[{tab:"arrived",row:3,fp:"a",checked:false,canTick:true,note:"",name:"甲",item:"蝦",qty:"1",price:"$1",subtotal:"$1",photo:"javascript:alert(1)",pickedAt:"",secret:"leak"}],row:{tab:"arrived",row:3,fp:"a"}}))});
+ const req=new Request("https://w.test"+path,{method,headers:{"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
+ try{return {out:await groupbuyRoute(req,e,new URL(req.url),staff,async r=>r.json(),doFetch),calls}}catch(x){return {err:x,calls}}};
+await t("search：帶密鑰轉送、只回傳白名單欄位、拒絕非 https 圖片網址",async()=>{const r=await call("GET","/api/groupbuy/search?q="+encodeURIComponent("甲"));
+ assert.equal(r.calls[0][1].secret,env.GROUPBUY_SECRET);assert.equal(r.calls[0][1].action,"search");assert.equal(r.out.rows[0].photo,"");assert.equal("secret" in r.out.rows[0],false);assert.equal(JSON.stringify(r.out).includes(env.GROUPBUY_SECRET),false)});
+await t("沒設定密鑰／網址不是 script.google.com → 503，且不會對外送出",async()=>{let r=await call("GET","/api/groupbuy/search?q=a",undefined,{});assert.equal(r.err.status,503);
+ r=await call("GET","/api/groupbuy/search?q=a",undefined,{...env,GROUPBUY_SCRIPT_URL:"https://evil.test/macros/s/"+"A".repeat(40)+"/exec"});assert.equal(r.err.status,503);assert.equal(r.calls.length,0)});
+await t("search：空關鍵字、過長關鍵字 → 400",async()=>{assert.equal((await call("GET","/api/groupbuy/search?q=")).err.status,400);assert.equal((await call("GET","/api/groupbuy/search?q="+"a".repeat(61))).err.status,400)});
+await t("update：欄位驗證",async()=>{const ok={tab:"arrived",row:3,fp:"a",set:{checked:true},expect:{checked:false}};
+ for(const bad of [{...ok,tab:"other"},{...ok,row:1},{...ok,row:"3; drop"},{...ok,fp:""},{...ok,set:{}},{...ok,set:{checked:"yes"}},{...ok,set:{note:"x".repeat(201)}}]){const r=await call("POST","/api/groupbuy/update",bad);assert.equal(r.err?.status,400,JSON.stringify(bad));assert.equal(r.calls.length,0)}
+ const r=await call("POST","/api/groupbuy/update",ok);assert.deepEqual(r.calls[0][1].set,{checked:true});assert.equal(r.calls[0][1].actor,"clerk（店員）");assert.equal(r.calls[0][1].row,3)});
+await t("update：腳本回 CONFLICT／ROW_MOVED → 409（含最新列）；其他錯誤不洩漏細節",async()=>{
+ const f=code=>async()=>new Response(JSON.stringify({ok:false,code,error:"訊息",row:{tab:"arrived",row:3,fp:"a"}}));
+ const b={tab:"arrived",row:3,fp:"a",set:{note:"x"}};
+ let r=await call("POST","/api/groupbuy/update",b,env,f("CONFLICT"));assert.equal(r.err.status,409);assert.equal(r.err.extra.code,"CONFLICT");assert.equal(r.err.extra.row.row,3);
+ r=await call("POST","/api/groupbuy/update",b,env,f("ROW_MOVED"));assert.equal(r.err.status,409);
+ r=await call("POST","/api/groupbuy/update",b,env,f("ERROR"));assert.equal(r.err.status,502);
+ r=await call("POST","/api/groupbuy/update",b,env,async()=>new Response("<html>login</html>"));assert.equal(r.err.status,502);
+ r=await call("POST","/api/groupbuy/update",b,env,async()=>{throw new Error("net")});assert.equal(r.err.status,504)});
+
+for(const [m,n] of results)console.log(m,n);
+if(results.some(r=>r[0]==="❌"))process.exit(1);
+console.log(`\n${results.length} 項全部通過`);
