@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {defaultCatalog,menuSize,TV_MENU_ID,imageUrl,type Catalog,type CatalogPage,type Layer} from '../lib/dine-catalog';
+import {defaultCatalog,menuSize,TV_MENU_ID,MERGED_MENU_PAGE,imageUrl,type Catalog,type CatalogPage,type Layer} from '../lib/dine-catalog';
 import {inventoryFetch,getApiOrigin} from '../lib/pages-api';
 import {errorText} from '../lib/api-config';
 import {DINE_STORE} from '../lib/dine-menu';
@@ -15,10 +15,12 @@ export function PageArt({page,origin,selected,onSelect,onDrag}:{page:CatalogPage
  {selected===l.id&&<rect data-editor-outline="" x={l.x} y={l.y} width={l.width} height={l.height} fill="none" stroke="#1785ff" strokeWidth="3" pointerEvents="none"/>}
  </g>)}
  </svg>
- {!television&&<MenuStoreInfo/>}
+ {!television&&<MenuStoreInfo top={height} width={width}/>}
  </svg>;
 }
-function MenuStoreInfo(){
+function MenuStoreInfo({top=1491,width=1055}:{top?:number;width?:number}){
+ // 橫式完整菜單（2110 寬）時，營業時間／LINE 區塊的底色延伸到整張寬度，內容置中。
+ const dx=Math.round((width-1055)/2);
  const codes=[
   {label:'LINE 入群',file:'line-group.png',x:623,url:'https://line.me/ti/g2/Mqdxett8EoFm13lvc2gUlTqiIVn1mF8Tc-BLAA?utm_source=invitation&utm_medium=QR_code&utm_campaign=default'},
   {label:'LINE 官方帳號',file:'line-official.png',x:881,url:'https://page.line.me/348vbpnv'},
@@ -27,9 +29,10 @@ function MenuStoreInfo(){
   const split=line.lastIndexOf(' ');
   return {days:line.slice(0,split),time:line.slice(split+1)};
  });
- return <g transform="translate(0 1491)" fontFamily="Noto Sans TC, sans-serif" fill="#fff8ed">
-  <rect width="1055" height="230" fill="#082d47"/>
-  <rect width="1055" height="4" fill="#c7a264"/>
+ return <g transform={`translate(0 ${top})`} fontFamily="Noto Sans TC, sans-serif" fill="#fff8ed">
+  <rect width={width} height="230" fill="#082d47"/>
+  <rect width={width} height="4" fill="#c7a264"/>
+  <g transform={`translate(${dx} 0)`}>
   <path d="M44 67H446M477 24V206" fill="none" stroke="#b89561" strokeOpacity=".52"/>
   <text x="44" y="52" fontSize="34" fontWeight="700" letterSpacing="3" fill="#f2d498">營業時間</text>
   {hours.map(({days,time},i)=><text key={days} y={108+i*40} fontSize="31">
@@ -44,15 +47,15 @@ function MenuStoreInfo(){
    <image x={x-69} y="29" width="138" height="138" href={import.meta.env.BASE_URL+'catalog/'+file}/>
    <text x={x} y="200" textAnchor="middle" fontSize="25" fontWeight="600" fill="#fff8ed" textDecoration="underline">{label}</text>
   </a>)}
+  </g>
  </g>;
 }
 export function CatalogViewer({origin}:{origin:string}){
- const [open,setOpen]=useState(false),[data,setData]=useState(()=>{const catalog=defaultCatalog();return {...catalog,pages:catalog.pages.slice(0,2)}}),[page,setPage]=useState(0);
+ const [open,setOpen]=useState(false);
  const dlg=useRef<HTMLDialogElement>(null);
  useEffect(()=>{if(!open)return;dlg.current?.showModal();const old=document.body.style.overflow;document.body.style.overflow='hidden';
- fetch(origin+'/api/public/dine-catalog',{cache:'no-store'}).then(async r=>{if(r.ok){const d=await r.json();if(d.catalog?.pages?.length===2)setData(d.catalog)}}).catch(()=>{});
- return()=>{document.body.style.overflow=old};},[open,origin]);
- return <><button className="catalog-open" onClick={()=>setOpen(true)}>▤ 查看完整菜單照片</button>{open&&<dialog className="catalog-viewer" ref={dlg} onCancel={()=>setOpen(false)} aria-label="完整菜單照片"><header><strong>完整菜單</strong><button aria-label="關閉菜單" onClick={()=>setOpen(false)}>✕</button></header><nav>{data.pages.map((p,i)=><button key={p.id} aria-pressed={page===i} onClick={()=>setPage(i)}>第 {i+1} 張</button>)}</nav><div className="catalog-scroll"><PageArt page={{...data.pages[page],mode:'original'}} origin={origin}/></div><p>完整呈現原始菜單照片，避免重建圖層裁切錯位；實際售價與供應狀況以點餐品項為準。</p></dialog>}</>;
+ return()=>{document.body.style.overflow=old};},[open]);
+ return <><button className="catalog-open" onClick={()=>setOpen(true)}>▤ 查看完整菜單照片</button>{open&&<dialog className="catalog-viewer" ref={dlg} onCancel={()=>setOpen(false)} aria-label="完整菜單照片"><header><strong>完整菜單</strong><button aria-label="關閉菜單" onClick={()=>setOpen(false)}>✕</button></header><div className="catalog-scroll"><PageArt page={MERGED_MENU_PAGE} origin={origin}/></div><p>完整呈現原始菜單照片，避免重建圖層裁切錯位；實際售價與供應狀況以點餐品項為準。</p></dialog>}</>;
 }
 export default function CatalogEditor({onClose}:{onClose:()=>void}){
  const [data,setData]=useState<Catalog>(defaultCatalog),[revision,setRevision]=useState(''),[ready,setReady]=useState(false),[page,setPage]=useState(0),[selected,setSelected]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[preview,setPreview]=useState(false);

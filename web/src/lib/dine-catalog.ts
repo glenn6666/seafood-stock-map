@@ -36,8 +36,12 @@ page(2,'鮮活嚴選・現點料理',[
 
 export const TV_MENU_ID='tv-menu';
 
+// 顧客端「完整菜單」：第 1、2 張原始菜單照片上下合併成一張（只用於查看，不影響後台編輯的兩頁資料）。
+export const MERGED_MENU_ID='menu-merged';
+export const MERGED_MENU_PAGE:CatalogPage={id:MERGED_MENU_ID,title:'完整菜單',original:root+'menu-full.webp',mode:'original',background:'#f1dbc0',layers:[]};
+
 export function menuSize(page:CatalogPage){
- return page.id===TV_MENU_ID?{width:1672,height:941}:{width:1055,height:1491};
+ return page.id===TV_MENU_ID?{width:1672,height:941}:page.id===MERGED_MENU_ID?{width:2110,height:1491}:{width:1055,height:1491};
 }
 
 function televisionMenu(pages:CatalogPage[]):CatalogPage{
