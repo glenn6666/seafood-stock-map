@@ -41,7 +41,7 @@ export const MERGED_MENU_ID='menu-merged';
 export const MERGED_MENU_PAGE:CatalogPage={id:MERGED_MENU_ID,title:'完整菜單',original:root+'menu-full.webp',mode:'original',background:'#f1dbc0',layers:[]};
 
 export function menuSize(page:CatalogPage){
- return page.id===TV_MENU_ID?{width:1672,height:941}:page.id===MERGED_MENU_ID?{width:1055,height:2982}:{width:1055,height:1491};
+ return page.id===TV_MENU_ID?{width:1672,height:941}:page.id===MERGED_MENU_ID?{width:2110,height:1491}:{width:1055,height:1491};
 }
 
 function televisionMenu(pages:CatalogPage[]):CatalogPage{

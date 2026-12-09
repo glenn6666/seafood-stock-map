@@ -15,10 +15,12 @@ export function PageArt({page,origin,selected,onSelect,onDrag}:{page:CatalogPage
  {selected===l.id&&<rect data-editor-outline="" x={l.x} y={l.y} width={l.width} height={l.height} fill="none" stroke="#1785ff" strokeWidth="3" pointerEvents="none"/>}
  </g>)}
  </svg>
- {!television&&<MenuStoreInfo top={height}/>}
+ {!television&&<MenuStoreInfo top={height} width={width}/>}
  </svg>;
 }
-function MenuStoreInfo({top=1491}:{top?:number}){
+function MenuStoreInfo({top=1491,width=1055}:{top?:number;width?:number}){
+ // 橫式完整菜單（2110 寬）時，營業時間／LINE 區塊的底色延伸到整張寬度，內容置中。
+ const dx=Math.round((width-1055)/2);
  const codes=[
   {label:'LINE 入群',file:'line-group.png',x:623,url:'https://line.me/ti/g2/Mqdxett8EoFm13lvc2gUlTqiIVn1mF8Tc-BLAA?utm_source=invitation&utm_medium=QR_code&utm_campaign=default'},
   {label:'LINE 官方帳號',file:'line-official.png',x:881,url:'https://page.line.me/348vbpnv'},
@@ -28,8 +30,9 @@ function MenuStoreInfo({top=1491}:{top?:number}){
   return {days:line.slice(0,split),time:line.slice(split+1)};
  });
  return <g transform={`translate(0 ${top})`} fontFamily="Noto Sans TC, sans-serif" fill="#fff8ed">
-  <rect width="1055" height="230" fill="#082d47"/>
-  <rect width="1055" height="4" fill="#c7a264"/>
+  <rect width={width} height="230" fill="#082d47"/>
+  <rect width={width} height="4" fill="#c7a264"/>
+  <g transform={`translate(${dx} 0)`}>
   <path d="M44 67H446M477 24V206" fill="none" stroke="#b89561" strokeOpacity=".52"/>
   <text x="44" y="52" fontSize="34" fontWeight="700" letterSpacing="3" fill="#f2d498">營業時間</text>
   {hours.map(({days,time},i)=><text key={days} y={108+i*40} fontSize="31">
@@ -44,6 +47,7 @@ function MenuStoreInfo({top=1491}:{top?:number}){
    <image x={x-69} y="29" width="138" height="138" href={import.meta.env.BASE_URL+'catalog/'+file}/>
    <text x={x} y="200" textAnchor="middle" fontSize="25" fontWeight="600" fill="#fff8ed" textDecoration="underline">{label}</text>
   </a>)}
+  </g>
  </g>;
 }
 export function CatalogViewer({origin}:{origin:string}){
