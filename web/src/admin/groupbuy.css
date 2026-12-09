@@ -12,3 +12,17 @@
 .gb-note{display:flex;gap:8px;flex-wrap:wrap}
 .gb-note input{flex:1 1 180px;min-width:0;min-height:38px}
 .gb-note button{min-height:38px}
+.gb-add-button{margin:8px 0 14px}
+.gb-create{margin-bottom:20px}
+.gb-create h2{font-size:19px;margin:0 0 14px}
+.gb-create fieldset{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.gb-create label{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:14px}
+.gb-create input,.gb-create select{width:100%;min-height:42px;box-sizing:border-box}
+.gb-create small{color:#51666d;font-size:12px}
+.gb-name-input{display:flex;align-items:center;border:1px solid #abc8ce;border-radius:8px;background:#fff;overflow:hidden}
+.gb-name-input>span{padding-left:12px;font-weight:700}
+.gb-name-input input{border:0!important;min-width:0;box-shadow:none}
+.gb-name-input:focus-within{outline:2px solid #267785;outline-offset:2px}
+.gb-create-total{display:flex;justify-content:space-between;align-items:center;padding:12px;background:#eef5f4;border-radius:8px}
+.gb-create-actions{display:flex;gap:10px;flex-wrap:wrap}
+@media(max-width:560px){.gb-create fieldset{grid-template-columns:1fr}.gb-create-actions button{flex:1}}

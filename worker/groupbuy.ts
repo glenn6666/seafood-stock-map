@@ -1,4 +1,4 @@
-// 後台「團購查詢」：查詢客戶的團購品項、勾選取貨、修改備註；寫入由 Google Apps Script 完成（見 apps-script/）。
+// 後台「團購查詢」：查詢、新增、勾選取貨及修改備註；寫入由 Google Apps Script 完成（見 apps-script/）。
 // Worker 只做三件事：驗證登入（管理員／店員）、檢查輸入、帶著共用密鑰呼叫 Apps Script。密鑰只存在 Worker secret。
 import {HttpError,type Env,type Actor} from "./index";
 
@@ -24,9 +24,10 @@ async function callScript(env:GroupbuyEnv,payload:Record<string,unknown>,doFetch
  const code=String(d.code??"");
  // 腳本回報的錯誤：衝突／列移動 → 409，輸入問題 → 400，其餘 → 502
  if(code==="CONFLICT"||code==="ROW_MOVED")throw new HttpError(409,String(d.error??"資料已變動，請重新查詢"),{code,row:d.row});
- if(code==="BAD_QUERY"||code==="BAD_NOTE"||code==="BAD_ROW"||code==="BAD_TAB"||code==="NOTHING"||code==="NO_CHECKBOX")throw new HttpError(400,String(d.error??"輸入不正確"),{code,row:d.row});
+ if(code==="BAD_QUERY"||code==="BAD_NOTE"||code==="BAD_ROW"||code==="BAD_TAB"||code==="BAD_CREATE"||code==="NOTHING"||code==="NO_CHECKBOX")throw new HttpError(400,String(d.error??"輸入不正確"),{code,row:d.row});
  if(code==="BUSY")throw new HttpError(503,String(d.error??"試算表忙碌中，請稍後再試"));
  if(code==="FORBIDDEN"||code==="NOT_CONFIGURED")throw new HttpError(503,"團購試算表的密鑰設定不一致，請店主重新設定");
+ if(code==="BAD_ACTION"&&payload.action==="create")throw new HttpError(503,"團購同步腳本尚未更新，請店主先發布新版，再新增訂單");
  throw new HttpError(502,"團購試算表操作失敗");
 }
 
@@ -41,6 +42,20 @@ function cleanRow(r:any){
 
 export async function groupbuyRoute(request:Request,env:GroupbuyEnv,url:URL,actor:Actor,readJson:(r:Request)=>Promise<any>,doFetch?:Fetcher):Promise<unknown>{
  const p=url.pathname,m=request.method;
+ if(p==="/api/groupbuy/create"&&m==="POST"){
+  const b=await readJson(request);
+  if(!TABS.has(b?.tab))throw new HttpError(400,"分頁不正確");
+  const name="@"+text(b.name,60,"客戶名稱").replace(/^[@＠\s]+/,"");
+  const item=text(b.item,200,"品項"),note=text(b.note??"",MAX_NOTE,"備註");
+  if(name==="@"||!item)throw new HttpError(400,"請填寫客戶名稱及品項");
+  if(/[\r\n\t\u001f]/.test(name+item+note)||note==="公告")throw new HttpError(400,"名稱、品項或備註格式不正確");
+  if(typeof b.qty!=="number"||!Number.isInteger(b.qty)||b.qty<1||b.qty>9999)throw new HttpError(400,"數量須為 1～9999 的整數");
+  if(typeof b.price!=="number"||!Number.isInteger(b.price)||b.price<0||b.price>1000000)throw new HttpError(400,"單價須為 0～1,000,000 的整數");
+  if(typeof b.requestId!=="string"||! /^[a-f0-9-]{36}$/i.test(b.requestId))throw new HttpError(400,"新增識別不正確，請重新開啟表單");
+  const who=actor.kind==="user"?`${actor.username}（${actor.role==="admin"?"管理員":"店員"}）`:"管理密碼";
+  const d=await callScript(env,{action:"create",tab:b.tab,name,item,qty:b.qty,price:b.price,note,requestId:b.requestId,actor:who},doFetch);
+  return {row:cleanRow(d.row)};
+ }
  if(p==="/api/groupbuy/search"&&m==="GET"){
   const q=text(url.searchParams.get("q")??"",MAX_Q,"關鍵字");if(!q)throw new HttpError(400,"請輸入客戶名稱");
   const d=await callScript(env,{action:"search",q},doFetch);
