@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import {randomUUID} from "node:crypto";
 
 // ---------- 假試算表 ----------
 class FakeSheet{
@@ -32,16 +33,18 @@ class FakeSheet{
  get writes(){return this._w??=[]}
 }
 function loadScript(sheets,props={SECRET:"s".repeat(20)}){
+ const logs=[];
  const ss={sheets,getSheets:()=>sheets,getSheetByName:n=>sheets.find(s=>s.name===n)??null,
   insertSheet:n=>{const s=new FakeSheet(999,[]);s.name=n;s.appendRow=r=>s.data.push(r);s.setFrozenRows=()=>{};sheets.push(s);return s}};
  const ctx={console,JSON,Number,String,Boolean,Array,Math,Date,Error,
   SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:id=>{assert.equal(id,"1pjTOojFm4-_rGpGGN9Nv31GCdYMPtSDQkfn8vbyBFLQ");return ss},flush(){},DataValidationCriteria:{CHECKBOX:"CHECKBOX"},CopyPasteType:{PASTE_FORMAT:"FORMAT"},newRichTextValue:()=>({setText(text){this.text=text;return this},build(){return this}})},
   ContentService:{MimeType:{JSON:"json"},createTextOutput:t=>({t,setMimeType(){return this}})},
-  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]??null})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]??null,setProperty:(k,v)=>{props[k]=v}})},
+  Logger:{log:message=>logs.push(message)},
   LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
-  Utilities:{formatDate:()=>"2026/12/09 18:30"}};
+  Utilities:{formatDate:()=>"2026/12/09 18:30",getUuid:randomUUID}};
  vm.createContext(ctx);vm.runInContext(readFileSync(new URL("../apps-script/groupbuy-sync.gs",import.meta.url),"utf8"),ctx);
- return {ss,post:body=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({secret:props.SECRET,...body})}}).t),raw:b=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify(b)}}).t)};
+ return {ss,setup:()=>ctx.setupSecret(),logs,post:body=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({secret:props.SECRET,...body})}}).t),raw:b=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify(b)}}).t)};
 }
 const H=["","備註","","品項","數量","金額","小計","照片","","","","","小計","","",""];
 const mk=(chk,note,name,item,qty,price,photo="",picked="")=>[chk,note,name,item,qty,price,"","","","","","",price,photo,"",picked];
@@ -53,6 +56,10 @@ function fixture(){
 const results=[];async function t(n,fn){try{await fn();results.push(["✅",n])}catch(e){results.push(["❌",n+"："+e.stack])}}
 
 // ---------- Apps Script ----------
+await t("初次建立密鑰不洩漏到記錄，重跑保留既有密鑰",()=>{
+ const props={},f=loadScript([],props);f.setup();assert.match(props.SECRET,/^[0-9a-f]{64}$/);const first=props.SECRET;
+ assert.equal(f.logs.some(line=>line.includes(first)),false);f.setup();assert.equal(props.SECRET,first);assert.match(f.logs.at(-1),/保留原值/);
+});
 await t("密鑰不對或沒設定就拒絕",()=>{const f=fixture();assert.equal(f.raw({action:"search",q:"測試",secret:"wrong"}).code,"FORBIDDEN");assert.equal(f.raw({action:"search",q:"測試"}).code,"FORBIDDEN");
  const g=loadScript([],{});assert.equal(g.raw({action:"ping",secret:"x"}).code,"NOT_CONFIGURED")});
 await t("查詢：兩個分頁、不分大小寫、含列號與勾選方塊資訊",()=>{const f=fixture();const r=f.post({action:"search",q:"測試甲"});assert.equal(r.ok,true);

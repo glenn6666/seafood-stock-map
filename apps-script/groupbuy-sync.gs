@@ -47,13 +47,15 @@ function doPost(e) {
 }
 
 /**
- * 一次性設定：產生共用密鑰並存進「指令碼屬性」。在編輯器選 setupSecret → 執行 → 到「執行記錄」複製密鑰，
- * 貼到 Cloudflare Worker 的 GROUPBUY_SECRET。重跑會換新密鑰（舊密鑰立刻失效，Worker 也要一起更新）。
+ * 一次性設定：只有缺少 SECRET 時才產生共用密鑰並存進「指令碼屬性」。
+ * 密鑰不輸出到執行記錄；由店主從指令碼屬性安全設定 Worker 的 GROUPBUY_SECRET。重跑保留原值。
  */
 function setupSecret() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('SECRET')) { Logger.log('同步密鑰已存在，保留原值'); return; }
   var s = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
-  PropertiesService.getScriptProperties().setProperty('SECRET', s);
-  Logger.log('GROUPBUY_SECRET = ' + s);
+  props.setProperty('SECRET', s);
+  Logger.log('同步密鑰已建立（不顯示密鑰內容）');
 }
 
 // ===== 工具 =====

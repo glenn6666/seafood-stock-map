@@ -37,7 +37,7 @@
 
 ## 一次性設定（店主做，約 10 分鐘）
 1. 開團購試算表 →「擴充功能」→「Apps Script」。**不要動原本的檔案**，左邊「檔案」按 ＋ → 指令碼，取名 `groupbuy-sync`，把 `groupbuy-sync.gs` 全部內容貼上，存檔。
-2. 上方函式選 `setupSecret` → 執行（第一次要按「審查權限」並同意）。到「執行記錄」複製 `GROUPBUY_SECRET = ` 後面那串密鑰。**不要貼到 LINE、GitHub 或任何公開地方。**
+2. 上方函式選 `setupSecret` → 執行（第一次要按「審查權限」並同意）。只在沒有 SECRET 時建立密鑰；已存在則保留。密鑰不會出現在執行記錄，從「專案設定 → 指令碼屬性 → SECRET」安全設定到 Worker，**不要貼到 LINE、GitHub 或任何公開地方。**
 3. 右上「部署」→「新增部署作業」→ 類型選「網頁應用程式」→ 執行身分「我」→ 誰可以存取「所有人」→ 部署 → 複製「網頁應用程式網址」（`https://script.google.com/macros/s/…/exec`）。
 4. Cloudflare 後台 → Workers → `seafood-stock-api` → 設定 → 變數和密鑰，新增兩個「密鑰（Secret）」：
    - `GROUPBUY_SCRIPT_URL` ＝ 步驟 3 的網址
