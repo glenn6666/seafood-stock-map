@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
-import {defaultCatalog,menuSize,TV_MENU_ID,imageUrl,type Catalog,type CatalogPage,type Layer} from '../lib/dine-catalog';
+import {defaultCatalog,menuSize,TV_MENU_ID,MERGED_MENU_ID,imageUrl,type Catalog,type CatalogPage,type Layer} from '../lib/dine-catalog';
+import {mergedMenuPage,publicCatalog} from '../lib/merged-catalog';
 import {inventoryFetch,getApiOrigin} from '../lib/pages-api';
 import {errorText} from '../lib/api-config';
 import {DINE_STORE} from '../lib/dine-menu';
@@ -7,15 +8,16 @@ import {downloadCatalogJpg} from './export-jpg';
 import './catalog.css';
 export function PageArt({page,origin,selected,onSelect,onDrag}:{page:CatalogPage;origin:string;selected?:string;onSelect?:(id:string)=>void;onDrag?:(e:React.PointerEvent<SVGGElement>,id:string)=>void}){
  const {width,height}=menuSize(page);
- const television=page.id===TV_MENU_ID;
- return <svg viewBox={`0 0 ${width} ${height+(television?0:230)}`} className="catalog-art" aria-label={page.title} style={{background:page.background}}>
+ const extraInfo=page.id!==TV_MENU_ID&&page.id!==MERGED_MENU_ID;
+ const fitWidth=(l:Layer)=>{const estimate=Math.max(...(l.text??'').split('\n').map(line=>Array.from(line).reduce((w,c)=>w+(/[\x00-\xff]/.test(c)?.57:1)*(l.fontSize??20),0)));return l.fitText&&estimate>l.width?l.width:undefined};
+ return <svg viewBox={`0 0 ${width} ${height+(extraInfo?230:0)}`} className="catalog-art" aria-label={page.title} style={{background:page.background}}>
  <svg width={width} height={height} overflow="hidden">
  {page.mode==='original'?<image href={imageUrl(page.original,origin)} width={width} height={height}/>:page.layers.filter(l=>!l.hidden).map(l=><g key={l.id} onClick={()=>onSelect?.(l.id)} onPointerDown={e=>onDrag?.(e,l.id)} opacity={l.opacity} transform={`rotate(${l.rotation} ${l.x+l.width/2} ${l.y+l.height/2})`} style={{cursor:onSelect?'move':undefined}}>
- {l.type==='rect'?<rect x={l.x} y={l.y} width={l.width} height={l.height} fill={l.color}/>:l.type==='image'?<svg x={l.x} y={l.y} width={l.width} height={l.height} viewBox={l.crop?.join(' ')} preserveAspectRatio="xMidYMid meet" overflow="hidden"><image href={imageUrl(l.src??'',origin)} width={l.crop?l.imageWidth:l.width} height={l.crop?l.imageHeight:l.height} preserveAspectRatio="xMidYMid meet"/></svg>:<text x={l.x} y={l.y+(l.fontSize??20)} fill={l.color} fontFamily={l.fontFamily==='serif'?'Noto Serif TC,serif':'Noto Sans TC,sans-serif'} fontSize={l.fontSize} fontWeight={l.bold?700:400}>{(l.text??'').split('\n').map((t,j)=><tspan key={j} x={l.x} dy={j?(l.fontSize??20)*1.3:0}>{t}</tspan>)}</text>}
+ {l.type==='rect'?<rect x={l.x} y={l.y} width={l.width} height={l.height} fill={l.color}/>:l.type==='image'?<svg x={l.x} y={l.y} width={l.width} height={l.height} viewBox={l.crop?.join(' ')} preserveAspectRatio="xMidYMid meet" overflow="hidden"><image href={imageUrl(l.src??'',origin)} width={l.crop?l.imageWidth:l.width} height={l.crop?l.imageHeight:l.height} preserveAspectRatio="xMidYMid meet"/></svg>:<text x={l.x} y={l.y+(l.fontSize??20)} fill={l.color} fontFamily={l.fontFamily==='serif'?'Noto Serif TC,serif':'Noto Sans TC,sans-serif'} fontSize={l.fontSize} fontWeight={l.bold?700:400}>{(l.text??'').split('\n').map((t,j)=><tspan key={j} x={l.x} dy={j?(l.fontSize??20)*1.3:0} textLength={fitWidth({...l,text:t})} lengthAdjust="spacingAndGlyphs">{t}</tspan>)}</text>}
  {selected===l.id&&<rect data-editor-outline="" x={l.x} y={l.y} width={l.width} height={l.height} fill="none" stroke="#1785ff" strokeWidth="3" pointerEvents="none"/>}
  </g>)}
  </svg>
- {!television&&<MenuStoreInfo/>}
+ {extraInfo&&<MenuStoreInfo/>}
  </svg>;
 }
 function MenuStoreInfo(){
@@ -47,18 +49,21 @@ function MenuStoreInfo(){
  </g>;
 }
 export function CatalogViewer({origin}:{origin:string}){
- const [open,setOpen]=useState(false),[data,setData]=useState(()=>{const catalog=defaultCatalog();return {...catalog,pages:catalog.pages.slice(0,2)}}),[page,setPage]=useState(0);
+ const [open,setOpen]=useState(false),[data,setData]=useState(()=>publicCatalog(defaultCatalog())),[page,setPage]=useState(0),[zoom,setZoom]=useState(1);
  const dlg=useRef<HTMLDialogElement>(null);
  useEffect(()=>{if(!open)return;dlg.current?.showModal();const old=document.body.style.overflow;document.body.style.overflow='hidden';
- fetch(origin+'/api/public/dine-catalog',{cache:'no-store'}).then(async r=>{if(r.ok){const d=await r.json();if(d.catalog?.pages?.length===2)setData(d.catalog)}}).catch(()=>{});
- return()=>{document.body.style.overflow=old};},[open,origin]);
- return <><button className="catalog-open" onClick={()=>setOpen(true)}>▤ 查看完整菜單照片</button>{open&&<dialog className="catalog-viewer" ref={dlg} onCancel={()=>setOpen(false)} aria-label="完整菜單照片"><header><strong>完整菜單</strong><button aria-label="關閉菜單" onClick={()=>setOpen(false)}>✕</button></header><nav>{data.pages.map((p,i)=><button key={p.id} aria-pressed={page===i} onClick={()=>setPage(i)}>第 {i+1} 張</button>)}</nav><div className="catalog-scroll"><PageArt page={{...data.pages[page],mode:'original'}} origin={origin}/></div><p>完整呈現原始菜單照片，避免重建圖層裁切錯位；實際售價與供應狀況以點餐品項為準。</p></dialog>}</>;
+ const controller=new AbortController();
+ fetch(origin+'/api/public/dine-catalog',{cache:'no-store',signal:controller.signal}).then(async r=>{if(r.ok){const d=await r.json();if(d.catalog?.version===1&&d.catalog.pages?.length){const catalog=d.catalog as Catalog;if(!catalog.pages.some(p=>p.id===MERGED_MENU_ID))catalog.pages.push(mergedMenuPage(catalog.pages));setData(publicCatalog(catalog));setPage(0)}}}).catch(()=>{});
+ return()=>{controller.abort();document.body.style.overflow=old};},[open,origin]);
+ return <><button className="catalog-open" onClick={()=>{setZoom(1);setOpen(true)}}>▤ 查看完整菜單</button>{open&&<dialog className="catalog-viewer" ref={dlg} onCancel={()=>setOpen(false)} aria-label="完整菜單"><header><strong>完整菜單</strong><button aria-label="關閉菜單" onClick={()=>setOpen(false)}>✕</button></header><nav aria-label="菜單檢視"><span>橫式完整菜單</span><button disabled={zoom<=1} onClick={()=>setZoom(z=>Math.max(1,z-.5))}>縮小</button><button disabled={zoom>=5} onClick={()=>setZoom(z=>Math.min(5,z+.5))}>放大</button><button onClick={()=>setZoom(1)}>完整顯示</button><span aria-live="polite">{Math.round(zoom*100)}%</span>{data.pages.length>1&&data.pages.map((p,i)=><button key={p.id} aria-pressed={page===i} onClick={()=>setPage(i)}>{p.title}</button>)}</nav><div className="catalog-scroll"><div className="catalog-canvas" style={{width:zoom===1?'min(100%, 105dvh)':`${zoom*100}%`}}><PageArt page={data.pages[page]} origin={origin}/></div></div><p>可放大並左右滑動查看。實際售價與供應狀況以點餐品項為準。</p></dialog>}</>;
 }
 export default function CatalogEditor({onClose}:{onClose:()=>void}){
- const [data,setData]=useState<Catalog>(defaultCatalog),[revision,setRevision]=useState(''),[ready,setReady]=useState(false),[page,setPage]=useState(0),[selected,setSelected]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[preview,setPreview]=useState(false);
+ const [data,setData]=useState<Catalog>(defaultCatalog),[revision,setRevision]=useState(''),[ready,setReady]=useState(false),[page,setPage]=useState(3),[selected,setSelected]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[preview,setPreview]=useState(false);
  const [undo,setUndo]=useState<Catalog[]>([]);const board=useRef<HTMLDivElement>(null);const drag=useRef<{x:number;y:number;lx:number;ly:number;id:string}|null>(null);
- const p=data.pages[page],layer=p.layers.find(l=>l.id===selected),origin=getApiOrigin();
- async function load(){setBusy(true);try{const r=await inventoryFetch('/api/dine-catalog');if(!r.ok)throw new Error(await errorText(r,'菜單編輯服務尚未啟用'));const d=await r.json();setData(d.draft);setRevision(d.revision);setReady(true);setDirty(false);setUndo([]);setError('')}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+ const p=data.pages[page]??data.pages[0],layer=p.layers.find(l=>l.id===selected),origin=getApiOrigin();
+ const dishes=p.layers.filter(l=>l.id.startsWith('merged-dish-')&&l.id.endsWith('-name'));
+ const chosenDish=dishes.find(l=>['name','price','image'].some(part=>selected===l.id.replace(/name$/,part)))?.id.replace(/-name$/,'')??'';
+ async function load(){setBusy(true);try{const r=await inventoryFetch('/api/dine-catalog');if(!r.ok)throw new Error(await errorText(r,'菜單編輯服務尚未啟用'));const d=await r.json();if(!d.draft.pages.some((p:CatalogPage)=>p.id===MERGED_MENU_ID))d.draft.pages.push(mergedMenuPage(d.draft.pages));setData(d.draft);setPage(d.draft.pages.findIndex((p:CatalogPage)=>p.id===MERGED_MENU_ID));setSelected('');setRevision(d.revision);setReady(true);setDirty(false);setUndo([]);setError('')}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  useEffect(()=>{load()},[]);
  useEffect(()=>{const f=(e:BeforeUnloadEvent)=>{if(dirty)e.preventDefault()};addEventListener('beforeunload',f);return()=>removeEventListener('beforeunload',f)},[dirty]);
  function change(fn:(d:Catalog)=>void,history=true){if(history)setUndo(u=>[...u.slice(-29),data]);setData(old=>{const next=structuredClone(old);fn(next);return next});setDirty(true);setMessage('')}
@@ -86,14 +91,15 @@ export default function CatalogEditor({onClose}:{onClose:()=>void}){
  }catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  function move(e:React.PointerEvent){const start=drag.current;if(!start||!board.current)return;const scale=menuSize(p).width/board.current.querySelector("svg")!.getBoundingClientRect().width;change(d=>{const l=d.pages[page].layers.find(l=>l.id===start.id);if(l){l.x=Math.round(start.lx+(e.clientX-start.x)*scale);l.y=Math.round(start.ly+(e.clientY-start.y)*scale)}},false)}
  return <section className="catalog-editor"><header><h2>完整菜單編輯</h2><button onClick={()=>{if(!dirty||confirm('尚有未儲存修改，確定離開？'))onClose()}}>返回餐點管理</button></header>
- <p>原圖模式保留各頁的完整圖片。切換「分層編輯」後，文字與餐點圖片可分別修改；重建版的字型與排版會與原圖略有不同。此處修改不會變更點餐品項的售價。</p>
+ <p>橫式完整菜單的品名、價格、餐點圖片及提醒文字都可分別編輯。「儲存草稿」只儲存後台，按「發布菜單」才會更新顧客看到的菜單。此處修改不會變更點餐品項的售價。</p>
  {error&&<p role="alert" className="catalog-error">{error} <button onClick={()=>{if(!dirty||confirm('重新載入會放棄未儲存修改，繼續？'))load()}}>重新載入</button></p>}{message&&<p role="status">{message}</p>}
- <div className="catalog-tools">{data.pages.map((p,i)=><button key={p.id} aria-pressed={i===page} onClick={()=>{setPage(i);setSelected('')}}>{p.id===TV_MENU_ID?p.title:`第 ${i+1} 張`}</button>)}<button onClick={()=>setPreview(!preview)}>{preview?'繼續編輯':'預覽'}</button><button disabled={busy||!ready||!undo.length} onClick={()=>{setData(undo[undo.length-1]);setUndo(u=>u.slice(0,-1));setDirty(true);setMessage('')}}>復原</button><button disabled={busy||!ready} onClick={()=>save('draft')}>儲存草稿</button><button disabled={busy||!ready} onClick={()=>save('publish')}>發布菜單</button><button type="button" disabled={busy||!ready} onClick={download}>下載 JPG</button>{dirty&&<b>尚未儲存</b>}</div>
+ <div className="catalog-tools">{data.pages.map((p,i)=><button key={p.id} aria-pressed={i===page} onClick={()=>{setPage(i);setSelected('')}}>{p.id===TV_MENU_ID||p.id===MERGED_MENU_ID?p.title:`原菜單 ${i+1}（備份）`}</button>)}<button onClick={()=>setPreview(!preview)}>{preview?'繼續編輯':'預覽'}</button><button disabled={busy||!ready||!undo.length} onClick={()=>{setData(undo[undo.length-1]);setUndo(u=>u.slice(0,-1));setDirty(true);setMessage('')}}>復原</button><button disabled={busy||!ready} onClick={()=>save('draft')}>儲存草稿</button><button disabled={busy||!ready} onClick={()=>save('publish')}>發布菜單</button><button type="button" disabled={busy||!ready} onClick={download}>下載 JPG</button>{dirty&&<b>尚未儲存</b>}</div>
  <div className="catalog-work" inert={busy||!ready}><aside hidden={preview}>
  <label>顯示模式<select value={p.mode} onChange={e=>updatePage({mode:e.target.value as CatalogPage['mode']})}><option value="original">原圖</option><option value="layers">分層編輯</option></select></label>
  <label>頁面名稱<input value={p.title} onChange={e=>updatePage({title:e.target.value})}/></label><label>背景色<input type="color" value={p.background} onChange={e=>updatePage({background:e.target.value})}/></label>
  <label>替換整張菜單<input type="file" accept="image/*" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)upload(f,'original');e.target.value=''}}/></label>
  {p.mode==='layers'&&<><div className="catalog-tools"><button onClick={()=>add('text')}>＋文字</button><button onClick={()=>add('image')}>＋圖片</button><button onClick={()=>add('rect')}>＋色塊</button></div>
+ {dishes.length>0&&<fieldset><legend>餐點快速編輯</legend><label>選擇餐點<select value={chosenDish} onChange={e=>setSelected(e.target.value?e.target.value+'-name':'')}><option value="">選擇要修改的餐點</option>{dishes.map(l=><option key={l.id} value={l.id.replace(/-name$/,'')}>{l.text}</option>)}</select></label>{chosenDish&&<div className="catalog-tools"><button onClick={()=>setSelected(chosenDish+'-name')}>品名</button><button onClick={()=>setSelected(chosenDish+'-price')}>價格</button><button onClick={()=>setSelected(chosenDish+'-image')}>餐點圖片</button></div>}</fieldset>}
  <label>選擇圖層<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">請選取</option>{p.layers.map((l,i)=><option key={l.id} value={l.id}>{i+1}. {l.text?.slice(0,22)||l.id} {l.hidden?'（隱藏）':''}</option>)}</select></label>
  {layer&&<><label>隱藏<input type="checkbox" checked={layer.hidden} onChange={e=>update({hidden:e.target.checked})}/></label>
  {layer.type==='text'&&<><label>文字（可換行）<textarea rows={3} value={layer.text} onChange={e=>update({text:e.target.value})}/></label><label>字型<select value={layer.fontFamily} onChange={e=>update({fontFamily:e.target.value})}><option value="serif">明體</option><option value="sans-serif">黑體</option></select></label><label>粗體<input type="checkbox" checked={layer.bold} onChange={e=>update({bold:e.target.checked})}/></label><label>字級<input type="number" min="6" max="180" value={layer.fontSize} onChange={e=>update({fontSize:Number(e.target.value)})}/></label></>}

@@ -34,22 +34,25 @@ await t("新增店員帳號並登入",async()=>{
  assert.equal(r.status,200,JSON.stringify(r.data));staffId=r.data.user.id;
  staff=(await api("/api/auth/login",{method:"POST",body:{username:"clerk",password:"clerk-pass-1"}})).data.token;assert.ok(staff);
 });
-await t("雙頁菜單：權限、草稿隔離、正式發布與版本衝突",async()=>{
+await t("橫式菜單：權限、草稿隔離、正式發布、原圖備份與版本衝突",async()=>{
  const path="/api/dine-catalog",publicPath="/api/public/dine-catalog";
  const before=(await api(publicPath)).data.catalog;
- assert.equal(before.pages.length,2);
- assert.deepEqual(before.pages.map(p=>p.original.split("/").at(-1)),["menu-1.webp","menu-2.webp"]);
+ assert.equal(before.pages.length,1);
+ assert.equal(before.pages[0].id,"merged-menu");
+ assert.equal(before.pages[0].mode,"layers");
  assert.equal((await api(path)).status,401);
  const loaded=await api(path,{token:staff});
  assert.equal(loaded.status,200);
  const {draft,revision}=loaded.data;
+ assert.deepEqual(draft.pages.slice(0,2).map(p=>p.original.split("/").at(-1)),["menu-1.webp","menu-2.webp"]);
+ const merged=draft.pages.find(p=>p.id==="merged-menu");
  const television=draft.pages[2];
  assert.equal(television.title,"電視菜單");
  assert.equal(television.layers.filter(l=>l.id.endsWith("-image")).length,36);
  television.mode="layers";
  television.layers.find(l=>l.id==="tv-dish-1-price").text="$510";
  draft.pages[0].mode="layers";
- const layer=draft.pages[0].layers.find(l=>l.type==="text");
+ const layer=merged.layers.find(l=>l.type==="text");
  Object.assign(layer,{text:"測試發布",x:120,y:110,width:300,height:60,color:"#123abc",fontSize:30});
  draft.pages[0].layers.push(draft.pages[0].layers.shift());
  const invalid=structuredClone(draft);
@@ -62,12 +65,13 @@ await t("雙頁菜單：權限、草稿隔離、正式發布與版本衝突",asy
  assert.deepEqual((await api(publicPath)).data,{catalog:before});
  assert.equal((await put(draft,revision,"publish")).status,409);
  assert.equal((await put(draft,saved.data.revision,"publish")).status,200);
- assert.deepEqual((await api(publicPath)).data,{catalog:{...draft,pages:draft.pages.slice(0,2)}});
+ assert.deepEqual((await api(publicPath)).data,{catalog:{...draft,pages:[merged]}});
  const published=await api(path,{token:staff});
  assert.deepEqual(published.data.published.pages[2],television);
  const legacy=await put({...draft,pages:draft.pages.slice(0,2)},published.data.revision,"draft");
  assert.equal(legacy.status,200);
  assert.deepEqual((await api(path,{token:staff})).data.draft.pages[2],television);
+ assert.deepEqual((await api(path,{token:staff})).data.draft.pages.find(p=>p.id==="merged-menu"),merged);
 });
 await t("後端限制店員：看不到成本、不能管帳號、不能改價",async()=>{
  assert.equal((await api(`/api/products/${encodeURIComponent(A)}`,{method:"PATCH",token:admin,body:{cost:"180",onSale:true,dailyLimit:0,perOrderMax:5}})).status,200);

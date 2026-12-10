@@ -1,4 +1,6 @@
-export type Layer={id:string;type:'text'|'image'|'rect';x:number;y:number;width:number;height:number;rotation:number;opacity:number;hidden:boolean;text?:string;color?:string;fontSize?:number;fontFamily?:string;bold?:boolean;src?:string;crop?:[number,number,number,number];imageWidth?:number;imageHeight?:number};
+import {mergedMenuPage,MERGED_MENU_ID} from './merged-catalog';
+export {MERGED_MENU_ID} from './merged-catalog';
+export type Layer={id:string;type:'text'|'image'|'rect';x:number;y:number;width:number;height:number;rotation:number;opacity:number;hidden:boolean;text?:string;color?:string;fontSize?:number;fontFamily?:string;bold?:boolean;fitText?:boolean;src?:string;crop?:[number,number,number,number];imageWidth?:number;imageHeight?:number};
 export type CatalogPage={id:string;title:string;original:string;mode:'original'|'layers';background:string;layers:Layer[]};
 export type Catalog={version:1;pages:CatalogPage[]};
 const root='/seafood-stock-map/catalog/';
@@ -31,13 +33,13 @@ page(2,'鮮活嚴選・現點料理',[
 {title:'鮮活料理',y:968,items:[['紅蟳','時價',195,845,235,132],['水姑娘','時價',465,845,270,132],['沙公','時價',755,845,270,132],['麵包蟹','時價',195,1024,235,120],['帝王蟹','時價',465,1024,270,120],['波士頓龍蝦','時價',755,1024,270,120]]},
 {title:'泰國蝦',y:1240,items:[['泰國蝦（鹽烤）','料理費$50',180,1200,260,130],['泰國蝦（清蒸）','料理費$80',470,1200,260,130],['泰國蝦（胡椒）','料理費$150',765,1200,265,130]]}])
 ];
- return {version:1,pages:[...pages,televisionMenu(pages)]};
+ return {version:1,pages:[...pages,televisionMenu(pages),mergedMenuPage(pages)]};
 }
 
 export const TV_MENU_ID='tv-menu';
 
 export function menuSize(page:CatalogPage){
- return page.id===TV_MENU_ID?{width:1672,height:941}:{width:1055,height:1491};
+ return page.id===MERGED_MENU_ID?{width:1536,height:1024}:page.id===TV_MENU_ID?{width:1672,height:941}:{width:1055,height:1491};
 }
 
 function televisionMenu(pages:CatalogPage[]):CatalogPage{
