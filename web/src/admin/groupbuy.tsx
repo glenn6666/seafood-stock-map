@@ -1,6 +1,7 @@
 import {useMemo,useState} from "react";
 import {inventoryFetch} from "../lib/pages-api";
 import {errorText} from "../lib/api-config";
+import {GroupbuySheet,GroupbuyProductInput} from "./groupbuy-sheet";
 import "./groupbuy.css";
 /** 團購資料由 Worker 驗證登入後查詢、新增及更新，並同步 Google 試算表。 */
 export type GbRow={tab:"arrived"|"notArrived";row:number;fp:string;checked:boolean;canTick:boolean;note:string;name:string;item:string;qty:string;price:string;subtotal:string;photo:string;pickedAt:string};
@@ -15,6 +16,7 @@ export function groupByCustomer(rows:GbRow[]){
 async function parse(r:Response){let d:any=null;try{d=await r.json()}catch{}return d}
 
 export default function Groupbuy(){
+ const [sheetRevision,setSheetRevision]=useState(0);
  const [adding,setAdding]=useState(false),[saving,setSaving]=useState(false),[createError,setCreateError]=useState("");
  const emptyDraft=()=>({name:"",item:"",qty:"1",price:"",note:"",tab:"arrived" as GbRow["tab"],requestId:crypto.randomUUID()});
  const [newOrder,setNewOrder]=useState(emptyDraft);
@@ -40,7 +42,7 @@ export default function Groupbuy(){
    const {row}: {row:GbRow}=await res.json();
    const keyword=row.name.replace(/^@/,"");setQ(keyword);setLastQ(keyword);setRows([row]);setTruncated(false);setDrafts({});
    setMsg(`已新增並同步：${row.name}／${row.item}，小計 NT$${(Number(newOrder.qty)*Number(newOrder.price)).toLocaleString()}。可按「重新整理」查詢這位客戶的所有品項。`);
-   setAdding(false);setNewOrder(emptyDraft());
+   setAdding(false);setNewOrder(emptyDraft());setSheetRevision(v=>v+1);
   }catch(e){setCreateError((e instanceof Error?e.message:"連線中斷，請先查詢客戶確認是否新增成功")+"；重試同一份表單不會重複新增。")}
   finally{setSaving(false)}
  }
@@ -49,7 +51,7 @@ export default function Groupbuy(){
   try{
    const res=await inventoryFetch("/api/groupbuy/update",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tab:r.tab,row:r.row,fp:r.fp,set,expect:{checked:r.checked,note:r.note}})});
    const d=await parse(res);
-   if(res.ok){const n:GbRow=d.row;setRows(rs=>(rs??[]).map(x=>rowKey(x)===k?n:x));setDrafts(x=>{const c={...x};delete c[k];return c});setMsg(set.checked!==undefined?(set.checked?`已勾選取貨：${r.item}`:`已取消取貨：${r.item}`):`已更新備註：${r.item}`)}
+   if(res.ok){const n:GbRow=d.row;setRows(rs=>(rs??[]).map(x=>rowKey(x)===k?n:x));setDrafts(x=>{const c={...x};delete c[k];return c});setSheetRevision(v=>v+1);setMsg(set.checked!==undefined?(set.checked?`已勾選取貨：${r.item}`:`已取消取貨：${r.item}`):`已更新備註：${r.item}`)}
    else{
     setErr(d?.error||"儲存失敗，請稍後再試");
     if(res.status===409&&d?.code==="CONFLICT"&&d.row){setRows(rs=>(rs??[]).map(x=>rowKey(x)===k?d.row:x));setDrafts(x=>{const c={...x};delete c[k];return c})} // 換成試算表目前的內容，捨棄未儲存的草稿
@@ -62,6 +64,7 @@ export default function Groupbuy(){
   update(r,{checked:!r.checked});
  }
  return <main className="admin-page groupbuy">
+  <div className="gb-workspace"><GroupbuySheet revision={sheetRevision}/><div className="gb-controls">
   <h1>團購查詢</h1>
   <p className="admin-hint"><a href={import.meta.env.BASE_URL+"groupbuy-privacy.html"} target="_blank" rel="noopener noreferrer">團購同步資料使用與隱私說明</a></p>
   <p className="admin-hint">查客戶的團購品項，幫客人勾選「已取貨」或修改備註。所有變更會直接同步到團購 Google 試算表（「團購登記表」＝已到貨、「結單未到貨」＝未到貨）。備註含「釋出」或「多」的未取貨品項，會出現在顧客查詢頁的現貨專區，請小心修改。</p>
@@ -70,7 +73,7 @@ export default function Groupbuy(){
    <h2>新增團購</h2>
    <fieldset disabled={saving}>
     <label>客戶名稱<span className="gb-name-input"><span aria-hidden="true">@</span><input aria-label="新增客戶名稱" required maxLength={60} placeholder="群組暱稱" value={newOrder.name} onChange={e=>editNewOrder({name:e.target.value.replace(/^[@＠\s]+/,"")})}/></span><small>名稱前自動加 @，已輸入的 @ 不會重複。</small></label>
-    <label>品項<input required maxLength={200} placeholder="商品名稱" value={newOrder.item} onChange={e=>editNewOrder({item:e.target.value})}/></label>
+    <GroupbuyProductInput value={newOrder.item} disabled={saving} onChange={item=>editNewOrder({item})}/>
     <label>數量<input required type="number" inputMode="numeric" min={1} max={9999} step={1} value={newOrder.qty} onChange={e=>editNewOrder({qty:e.target.value})}/></label>
     <label>單價（元）<input required type="number" inputMode="numeric" min={0} max={1000000} step={1} placeholder="每份價格" value={newOrder.price} onChange={e=>editNewOrder({price:e.target.value})}/></label>
     <label>到貨狀態<select value={newOrder.tab} onChange={e=>editNewOrder({tab:e.target.value as GbRow["tab"]})}><option value="arrived">已到貨</option><option value="notArrived">未到貨（預購中）</option></select></label>
@@ -94,7 +97,10 @@ export default function Groupbuy(){
    const due=g.items.filter(r=>r.tab==="arrived"&&!r.checked).reduce((s,r)=>s+money(r.subtotal||r.price),0);
    return <section key={g.name} className="admin-card gb-customer">
     <div className="row"><strong>{g.name}</strong><span className="tag">{g.items.length} 項</span>{due>0&&<span className="tag">已到貨待取 NT${due.toLocaleString()}</span>}</div>
-    {g.items.map(r=>{const k=rowKey(r),b=!!busy[k],draft=drafts[k]??r.note,dirty=draft.trim()!==r.note;
+    {(["arrived","notArrived"] as const).map(tab=>{const items=g.items.filter(r=>r.tab===tab);if(tab==="notArrived"&&!items.length)return null;return <section key={tab} className={"gb-arrival-group "+tab} aria-label={TAB_LABEL[tab]}>
+     <h3>{tab==="arrived"?"✓ 已到貨・可取貨":"未到貨・預購中"}<span>{items.length} 項</span></h3>
+     {!items.length&&tab==="arrived"&&<p className="gb-empty-arrived">目前沒有已到貨品項。</p>}
+     {items.map(r=>{const k=rowKey(r),b=!!busy[k],draft=drafts[k]??r.note,dirty=draft.trim()!==r.note;
      return <div key={k} className={"gb-item"+(r.checked?" picked":"")}>
       <label className="gb-check" title={r.canTick?"已取貨":"預購中，到貨後才能勾選"}>
        <input type="checkbox" checked={r.checked} disabled={b||!r.canTick} onChange={()=>toggle(r)} aria-label={`${r.item} 已取貨`}/>
@@ -109,6 +115,7 @@ export default function Groupbuy(){
        </div>
       </div>
      </div>})}
+    </section>})}
    </section>})}</div>
- </main>;
+ </div></div></main>;
 }

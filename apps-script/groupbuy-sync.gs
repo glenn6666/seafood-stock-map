@@ -37,6 +37,8 @@ function doPost(e) {
     if (!secret || secret.length < 16) return gbJson_({ ok: false, code: 'NOT_CONFIGURED', error: '腳本尚未設定 SECRET' });
     if (!gbSame_(String(body.secret || ''), secret)) return gbJson_({ ok: false, code: 'FORBIDDEN', error: '密鑰不正確' });
     if (body.action === 'ping') return gbJson_({ ok: true });
+    if (body.action === 'sheet') return gbJson_(gbSheetView_(body));
+    if (body.action === 'products') return gbJson_(gbProducts_(String(body.q || '')));
     if (body.action === 'search') return gbJson_(gbSearch_(String(body.q || '')));
     if (body.action === 'update') return gbJson_(gbUpdate_(body));
     if (body.action === 'create') return gbJson_(gbCreate_(body));
@@ -120,6 +122,38 @@ function gbFindRows_(sheet, text, exact) {
 }
 
 // ===== 查詢 =====
+/** 唯讀分頁：只讀固定兩個分頁的 A:P 顯示值，沒有任何寫入動作。 */
+function gbSheetView_(b) {
+  if (!GB.TABS[b.tab]) return { ok: false, code: 'BAD_TAB' };
+  var page = Number(b.page || 0), size = 100;
+  if (!Number.isInteger(page) || page < 0 || page > 10000) return { ok: false, code: 'BAD_ROW' };
+  var sheet = gbSheet_(b.tab), total = Math.max(0, sheet.getLastRow() - 1);
+  page = Math.min(page, Math.max(0, Math.ceil(total / size) - 1));
+  var start = 2 + page * size, count = Math.min(size, Math.max(0, total - page * size));
+  return { ok: true, tab: b.tab, page: page, total: total,
+    headers: sheet.getRange(1, 1, 1, GB.LAST_COL).getDisplayValues()[0],
+    rows: count ? sheet.getRange(start, 1, count, GB.LAST_COL).getDisplayValues() : [] };
+}
+/** 品項可出現在 D/G/J 欄；跨兩表搜尋並去重，不回傳客戶資料。 */
+function gbProducts_(q) {
+  q = gbText_(q).toLowerCase();
+  if (q.length > 200) return { ok: false, code: 'BAD_QUERY' };
+  var out = [], seen = Object.create(null), more = false;
+  ['arrived', 'notArrived'].forEach(function (tab) {
+    var sheet = gbSheet_(tab), last = sheet.getLastRow();
+    if (last < 2) return;
+    var values = sheet.getRange(2, 4, last - 1, 7).getDisplayValues();
+    values.forEach(function (row) {
+      [0, 3, 6].forEach(function (col) {
+        var name = gbText_(row[col]);
+        if (!name || name.toLowerCase().indexOf(q) < 0 || seen[name]) return;
+        seen[name] = true;
+        if (out.length < 50) out.push(name); else more = true;
+      });
+    });
+  });
+  return { ok: true, products: out, truncated: more };
+}
 function gbSearch_(q) {
   q = gbText_(q);
   if (!q) return { ok: false, code: 'BAD_QUERY', error: '請輸入客戶名稱' };

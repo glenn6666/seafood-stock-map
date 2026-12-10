@@ -11,6 +11,7 @@ class FakeSheet{
  constructor(id,rows,{checkbox=true}={}){this.id=id;this.data=rows;this.checkbox=checkbox}
  getSheetId(){return this.id}
  getMaxRows(){return this.data.length}
+ getLastRow(){return this.data.length}
  getMaxColumns(){return 16}
  insertRowsBefore(r,n){this.data.splice(r-1,0,...Array.from({length:n},()=>[]));for(const m of this.metadata??[])if(m.row>=r)m.row+=n}
  createDeveloperMetadataFinder(){let key,value;return {withKey(k){key=k;return this},withValue(v){value=v;return this},find:()=> (this.metadata??[]).filter(m=>m.key===key&&m.value===value).map(m=>({getLocation:()=>({getRow:()=>({getRow:()=>m.row})})}))}}
@@ -67,6 +68,19 @@ await t("查詢：兩個分頁、不分大小寫、含列號與勾選方塊資�
  assert.equal(r.rows.length,4);assert.deepEqual(r.rows.map(x=>[x.tab,x.row]),[["arrived",2],["arrived",4],["arrived",5],["notArrived",2]]);
  assert.equal(r.rows[1].checked,true);assert.equal(r.rows[1].pickedAt,"2026/12/02 15:54");assert.equal(r.rows[1].photo,"https://x.test/a.jpg");
  assert.equal(r.rows[0].canTick,true);assert.equal(r.rows[3].canTick,false);assert.equal(f.post({action:"search",q:"   "}).ok,false)});
+await t("唯讀表格：限制固定分頁、分頁邊界與完整 A:P 顯示值，不寫入",()=>{
+ const f=fixture();for(let i=0;i<105;i++)f.arrived.data.push(mk(false,"","@客戶"+i,"魚",1,100));
+ const a=f.post({action:"sheet",tab:"arrived",page:0});assert.equal(a.ok,true);assert.equal(a.rows.length,100);assert.equal(a.headers.length,16);assert.equal(a.total,109);
+ const b=f.post({action:"sheet",tab:"arrived",page:999});assert.equal(b.page,1);assert.equal(b.rows.length,9);assert.equal(b.rows[0][2],"@客戶96");
+ assert.equal(f.post({action:"sheet",tab:"other"}).code,"BAD_TAB");assert.equal(f.post({action:"sheet",tab:"arrived",page:-1}).code,"BAD_ROW");assert.equal(f.arrived.writes.length,0);
+});
+await t("商品關鍵字：跨兩分頁與 D/G/J 欄搜尋、去重、限制數量且不回傳姓名",()=>{
+ const f=fixture();f.arrived.data[1][6]="白蝦";f.arrived.data[1][9]="蝦仁";
+ const r=f.post({action:"products",q:"蝦"});assert.deepEqual(r.products,["蝦","白蝦","蝦仁"]);assert.equal(JSON.stringify(r).includes("測試甲"),false);
+ assert.ok(f.post({action:"products",q:""}).products.includes("蟹"));
+ for(let i=0;i<60;i++)f.arrived.data.push(mk(false,"","@客戶","蝦"+i,1,1));
+ const limited=f.post({action:"products",q:"蝦"});assert.equal(limited.products.length,50);assert.equal(limited.truncated,true);assert.equal(f.arrived.writes.length,0);
+});
 await t("勾選：只改 A 欄與 P 欄（取貨時間），其他不動",()=>{const f=fixture();const row=f.post({action:"search",q:"測試乙"}).rows[0];
  const r=f.post({action:"update",tab:"arrived",row:row.row,fp:row.fp,expect:{checked:false,note:""},set:{checked:true},actor:"小王"});
  assert.equal(r.ok,true);assert.equal(r.row.checked,true);assert.equal(r.row.pickedAt,"2026/12/09 18:30");
@@ -141,6 +155,12 @@ const call=async(method,path,body,e=env,fetcher)=>{const calls=[];const doFetch=
  try{return {out:await groupbuyRoute(req,e,new URL(req.url),staff,async r=>r.json(),doFetch),calls}}catch(x){return {err:x,calls}}};
 await t("search：帶密鑰轉送、只回傳白名單欄位、拒絕非 https 圖片網址",async()=>{const r=await call("GET","/api/groupbuy/search?q="+encodeURIComponent("甲"));
  assert.equal(r.calls[0][1].secret,env.GROUPBUY_SECRET);assert.equal(r.calls[0][1].action,"search");assert.equal(r.out.rows[0].photo,"");assert.equal("secret" in r.out.rows[0],false);assert.equal(JSON.stringify(r.out).includes(env.GROUPBUY_SECRET),false)});
+await t("唯讀與商品路由：驗證分頁、限制欄位與回傳大小，不洩漏額外資料",async()=>{
+ const response=async()=>new Response(JSON.stringify({ok:true,page:0,total:1,headers:["名稱"],rows:[["資料",...Array(20).fill("值")]],products:["蝦",12],secret:"private"}));
+ const a=await call("GET","/api/groupbuy/sheet?tab=arrived&page=0",undefined,env,response);assert.equal(a.out.rows[0].length,16);assert.equal("secret" in a.out,false);
+ const b=await call("GET","/api/groupbuy/products?q=蝦",undefined,env,response);assert.deepEqual(b.out.products,["蝦"]);
+ for(const path of ["/api/groupbuy/sheet?tab=other","/api/groupbuy/sheet?page=-1","/api/groupbuy/sheet?page=1.5","/api/groupbuy/products?q="+"a".repeat(201)])assert.equal((await call("GET",path)).err.status,400);
+});
 await t("沒設定密鑰／網址不是 script.google.com → 503，且不會對外送出",async()=>{let r=await call("GET","/api/groupbuy/search?q=a",undefined,{});assert.equal(r.err.status,503);
  r=await call("GET","/api/groupbuy/search?q=a",undefined,{...env,GROUPBUY_SCRIPT_URL:"https://evil.test/macros/s/"+"A".repeat(40)+"/exec"});assert.equal(r.err.status,503);assert.equal(r.calls.length,0)});
 await t("search：空關鍵字、過長關鍵字 → 400",async()=>{assert.equal((await call("GET","/api/groupbuy/search?q=")).err.status,400);assert.equal((await call("GET","/api/groupbuy/search?q="+"a".repeat(61))).err.status,400)});
