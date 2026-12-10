@@ -43,6 +43,6 @@ function GroupFrame({mode,active}:{mode:'lookup'|'stock';active:boolean}){
  useEffect(()=>{if(!active)return;let observer:ResizeObserver|undefined;
  const attach=()=>{observer?.disconnect();const body=ref.current?.contentDocument?.body;if(!body)return;const resize=()=>setHeight(Math.max(240,body.scrollHeight+32));resize();observer=new ResizeObserver(resize);observer.observe(body)};
  const frame=ref.current;frame?.addEventListener('load',attach);attach();return()=>{observer?.disconnect();frame?.removeEventListener('load',attach)}},[active]);
- return <iframe ref={ref} className="portal-group" title={mode==='lookup'?'團購到貨查詢':'團購現貨商品'} src={base+'group-buy.html?mode='+mode} style={{height}}/>;
+ return <iframe ref={ref} className="portal-group" title={mode==='lookup'?'團購到貨查詢':'團購現貨商品'} src={base+'group-buy.html?mode='+mode+'&v=20261210-stock-order'} style={{height}}/>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);
