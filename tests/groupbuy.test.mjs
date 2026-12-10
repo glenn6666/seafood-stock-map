@@ -10,13 +10,20 @@ class FakeSheet{
  constructor(id,rows,{checkbox=true}={}){this.id=id;this.data=rows;this.checkbox=checkbox}
  getSheetId(){return this.id}
  getMaxRows(){return this.data.length}
+ getMaxColumns(){return 16}
+ insertRowsBefore(r,n){this.data.splice(r-1,0,...Array.from({length:n},()=>[]));for(const m of this.metadata??[])if(m.row>=r)m.row+=n}
+ createDeveloperMetadataFinder(){let key,value;return {withKey(k){key=k;return this},withValue(v){value=v;return this},find:()=> (this.metadata??[]).filter(m=>m.key===key&&m.value===value).map(m=>({getLocation:()=>({getRow:()=>({getRow:()=>m.row})})}))}}
  getRange(r,c,nr=1,nc=1){const s=this;
-  const cell=(i,j)=>{const row=s.data[r-1+i]??[];return row[c-1+j]};
+  const cell=(i,j)=>{const row=s.data[r-1+i]??[];const v=row[c-1+j];return typeof v==="string"&&/^=E\d+\*F/.test(v)?Number(row[4])*Number(row[5]):v};
   return {
    getRow:()=>r,
    getValues:()=>Array.from({length:nr},(_,i)=>Array.from({length:nc},(_,j)=>cell(i,j)??"")),
    getDisplayValues:()=>Array.from({length:nr},(_,i)=>Array.from({length:nc},(_,j)=>String(cell(i,j)??""))),
    setValue:v=>{(s.data[r-1]??=[])[c-1]=v;s.writes.push([r,c,v])},
+   setValues:vs=>{for(let i=0;i<nr;i++)for(let j=0;j<nc;j++){(s.data[r-1+i]??=[])[c-1+j]=vs[i][j];s.writes.push([r+i,c+j,vs[i][j]])}},
+   setRichTextValue:v=>{(s.data[r-1]??=[])[c-1]=v.text;s.writes.push([r,c,v.text])},
+   setNumberFormat(){return this},copyTo(){},clearDataValidations(){},insertCheckboxes(){s.data[r-1][c-1]=false},
+   addDeveloperMetadata:(key,value)=>{(s.metadata??=[]).push({row:r,key,value})},
    clearContent:()=>{(s.data[r-1]??=[])[c-1]="";s.writes.push([r,c,""])},
    getDataValidation:()=>s.checkbox&&c===1?{getCriteriaType:()=>"CHECKBOX"}:null,
    createTextFinder:text=>{let exact=false,cs=true;const f={matchCase:v=>(cs=v,f),matchEntireCell:v=>(exact=v,f),
@@ -28,7 +35,7 @@ function loadScript(sheets,props={SECRET:"s".repeat(20)}){
  const ss={sheets,getSheets:()=>sheets,getSheetByName:n=>sheets.find(s=>s.name===n)??null,
   insertSheet:n=>{const s=new FakeSheet(999,[]);s.name=n;s.appendRow=r=>s.data.push(r);s.setFrozenRows=()=>{};sheets.push(s);return s}};
  const ctx={console,JSON,Number,String,Boolean,Array,Math,Date,Error,
-  SpreadsheetApp:{getActiveSpreadsheet:()=>ss,flush(){},DataValidationCriteria:{CHECKBOX:"CHECKBOX"}},
+  SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:id=>{assert.equal(id,"1pjTOojFm4-_rGpGGN9Nv31GCdYMPtSDQkfn8vbyBFLQ");return ss},flush(){},DataValidationCriteria:{CHECKBOX:"CHECKBOX"},CopyPasteType:{PASTE_FORMAT:"FORMAT"},newRichTextValue:()=>({setText(text){this.text=text;return this},build(){return this}})},
   ContentService:{MimeType:{JSON:"json"},createTextOutput:t=>({t,setMimeType(){return this}})},
   PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]??null})},
   LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
@@ -86,6 +93,28 @@ await t("每次修改都寫入「團購查詢紀錄」",()=>{const f=fixture();c
  f.post({action:"update",tab:"arrived",row:row.row,fp:row.fp,expect:{},set:{checked:true},actor:"小王（店員）"});
  const log=f.ss.getSheetByName("團購查詢紀錄");assert.ok(log);assert.equal(log.data.length,2);assert.equal(log.data[1][1],"小王（店員）");assert.match(log.data[1][6],/false → true/)});
 
+const createBody={action:"create",tab:"arrived",name:"  @@測試新增  ",item:"=不應執行的公式",qty:3,price:169,note:"已付訂金",requestId:"12345678-1234-4234-8234-123456789abc",actor:"小王（店員）"};
+await t("新增：姓名只加一個 @、數字與小計正確、純文字品項、既有資料完整保留",()=>{
+ const f=fixture(),old=structuredClone(f.arrived.data),r=f.post(createBody);
+ assert.equal(r.ok,true);assert.equal(r.row.name,"@測試新增");assert.equal(r.row.item,"=不應執行的公式");assert.equal(r.row.qty,"3");assert.equal(r.row.price,"169");assert.equal(r.row.subtotal,"507");assert.equal(r.row.checked,false);assert.equal(r.row.canTick,true);
+ assert.equal(f.arrived.data[1][12],"=E2*F2+H2*I2+K2*L2");assert.deepEqual(f.arrived.data.slice(2),old.slice(1));assert.deepEqual(f.arrived.data[0],old[0]);
+ const log=f.ss.getSheetByName("團購查詢紀錄");assert.equal(log.data[1][1],"小王（店員）");assert.match(log.data[1][6],/新增/);
+ assert.equal(log.data[1][5],"'=不應執行的公式");
+});
+await t("新增：同一請求重試或原列移動都不會重複登記",()=>{
+ const f=fixture(),a=f.post(createBody),count=f.arrived.data.length;
+ assert.equal(f.post(createBody).row.row,a.row.row);assert.equal(f.arrived.data.length,count);
+ f.arrived.insertRowsBefore(2,1);assert.equal(f.post(createBody).row.row,3);assert.equal(f.arrived.data.length,count+1);
+});
+await t("新增未到貨：補上未到貨備註、不建立可勾選取貨狀態",()=>{
+ const f=fixture(),r=f.post({...createBody,tab:"notArrived",note:"",price:0});assert.equal(r.ok,true);assert.equal(r.row.tab,"notArrived");assert.equal(r.row.note,"未到貨");assert.equal(r.row.canTick,false);assert.equal(r.row.subtotal,"0");assert.equal(f.notArr.data[1][0],"");
+});
+await t("新增：非法數量、金額、名稱、品項或識別一律不寫入",()=>{
+ for(const change of [{qty:0},{qty:1.5},{qty:"2"},{price:-1},{price:1.5},{price:"169"},{name:"@"},{item:""},{note:"公告"},{item:"蝦\n蟹"},{requestId:"bad"},{tab:"other"}]){
+  const f=fixture(),before=structuredClone(f.arrived.data);assert.equal(f.post({...createBody,...change}).ok,false,JSON.stringify(change));assert.deepEqual(f.arrived.data,before);
+ }
+});
+
 // ---------- Worker 路由 ----------
 const src=readFileSync(new URL("../worker/groupbuy.ts",import.meta.url),"utf8").replace(/import \{HttpError,type Env,type Actor\} from "\.\/index";/,
  'class HttpError extends Error{constructor(status,message,extra={}){super(message);this.status=status;this.extra=extra}}');
@@ -104,6 +133,13 @@ await t("search：空關鍵字、過長關鍵字 → 400",async()=>{assert.equal
 await t("update：欄位驗證",async()=>{const ok={tab:"arrived",row:3,fp:"a",set:{checked:true},expect:{checked:false}};
  for(const bad of [{...ok,tab:"other"},{...ok,row:1},{...ok,row:"3; drop"},{...ok,fp:""},{...ok,set:{}},{...ok,set:{checked:"yes"}},{...ok,set:{note:"x".repeat(201)}}]){const r=await call("POST","/api/groupbuy/update",bad);assert.equal(r.err?.status,400,JSON.stringify(bad));assert.equal(r.calls.length,0)}
  const r=await call("POST","/api/groupbuy/update",ok);assert.deepEqual(r.calls[0][1].set,{checked:true});assert.equal(r.calls[0][1].actor,"clerk（店員）");assert.equal(r.calls[0][1].row,3)});
+await t("create：員工可新增，名稱正規化、單價與數量分開轉送、拒絕無效欄位",async()=>{
+ const ok={...createBody,name:"@@測試新增"};const r=await call("POST","/api/groupbuy/create",ok);
+ assert.equal(r.calls[0][1].name,"@測試新增");assert.equal(r.calls[0][1].qty,3);assert.equal(r.calls[0][1].price,169);assert.equal(r.calls[0][1].action,"create");assert.equal(r.calls[0][1].actor,"clerk（店員）");
+ for(const change of [{qty:0},{qty:1.5},{qty:"3"},{price:-1},{price:1000001},{name:"@"},{item:""},{note:"公告"},{requestId:"bad"},{tab:"other"}]){const bad=await call("POST","/api/groupbuy/create",{...ok,...change});assert.equal(bad.err?.status,400,JSON.stringify(change));assert.equal(bad.calls.length,0)}
+ const bad=await call("POST","/api/groupbuy/create",ok,env,async()=>new Response(JSON.stringify({ok:false,code:"BAD_CREATE",error:"欄位錯誤"})));assert.equal(bad.err.status,400);
+ const old=await call("POST","/api/groupbuy/create",ok,env,async()=>new Response(JSON.stringify({ok:false,code:"BAD_ACTION"})));assert.equal(old.err.status,503);assert.match(old.err.message,/腳本尚未更新/);
+});
 await t("update：腳本回 CONFLICT／ROW_MOVED → 409（含最新列）；其他錯誤不洩漏細節",async()=>{
  const f=code=>async()=>new Response(JSON.stringify({ok:false,code,error:"訊息",row:{tab:"arrived",row:3,fp:"a"}}));
  const b={tab:"arrived",row:3,fp:"a",set:{note:"x"}};

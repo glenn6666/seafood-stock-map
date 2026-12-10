@@ -5,13 +5,14 @@
  * 安全：
  *  - 共用密鑰（SECRET）只放在這個腳本的「指令碼屬性」，不寫在程式碼裡，也不進 GitHub。
  *  - 只有 Worker 知道密鑰；Worker 會先驗證後台管理員／店員登入，才會呼叫這裡。
- *  - 只會改 A 欄（勾選）、B 欄（備註）、P 欄（取貨時間，只在「團購登記表」），其他欄位一律不動。
+ *  - 修改既有資料限 A/B/P 欄；新增只在指定分頁插入一筆訂單，保留既有列與公式。
  *  - 每次寫入前會重新核對該列的「客戶＋品項＋數量＋金額」與目前的勾選／備註；
  *    列被排序或有人同時改過，就拒絕寫入並回報衝突，不會寫錯列。
  */
 
 // ===== 設定（欄位位置：A=1）=====
 var GB = {
+  SPREADSHEET_ID: '1pjTOojFm4-_rGpGGN9Nv31GCdYMPtSDQkfn8vbyBFLQ',
   TABS: {
     arrived:    { gid: 1505777704, label: '已到貨', pickupCol: 16 }, // 「團購登記表」，P 欄＝取貨時間
     notArrived: { gid: 1460314999, label: '未到貨', pickupCol: 0 }   // 「結單未到貨」
@@ -26,7 +27,7 @@ var GB = {
 };
 
 function doGet() {
-  return gbJson_({ ok: true, service: 'groupbuy-sync' });
+  return gbJson_({ ok: true, service: 'groupbuy-sync', version: '2026-12-10-create' });
 }
 
 function doPost(e) {
@@ -38,6 +39,7 @@ function doPost(e) {
     if (body.action === 'ping') return gbJson_({ ok: true });
     if (body.action === 'search') return gbJson_(gbSearch_(String(body.q || '')));
     if (body.action === 'update') return gbJson_(gbUpdate_(body));
+    if (body.action === 'create') return gbJson_(gbCreate_(body));
     return gbJson_({ ok: false, code: 'BAD_ACTION', error: '不支援的動作' });
   } catch (err) {
     return gbJson_({ ok: false, code: 'ERROR', error: String(err && err.message || err) });
@@ -67,7 +69,7 @@ function gbSame_(a, b) {
 function gbSheet_(tab) {
   var cfg = GB.TABS[tab];
   if (!cfg) throw new Error('不明的分頁');
-  var sheets = SpreadsheetApp.getActiveSpreadsheet().getSheets();
+  var sheets = SpreadsheetApp.openById(GB.SPREADSHEET_ID).getSheets();
   for (var i = 0; i < sheets.length; i++) if (sheets[i].getSheetId() === cfg.gid) return sheets[i];
   throw new Error('找不到分頁（' + cfg.label + '）');
 }
@@ -129,6 +131,60 @@ function gbSearch_(q) {
     });
   });
   return { ok: true, rows: out, truncated: truncated };
+}
+
+// ===== 新增 =====
+/** 同一 requestId 重試只回傳原列；metadata 跟著列移動，避免網路逾時後重複登記。 */
+function gbCreate_(b) {
+  var tab = String(b.tab || ''), name = gbText_(b.name).replace(/^[@＠\s]+/, ''),
+      item = gbText_(b.item), note = gbText_(b.note), id = String(b.requestId || '');
+  if (!GB.TABS[tab]) return { ok: false, code: 'BAD_TAB', error: '不明的分頁' };
+  if (!name || name.length > 60 || !item || item.length > 200 || note.length > GB.MAX_NOTE ||
+      /[\r\n\t\u001f]/.test(name + item + note) || note === '公告' ||
+      typeof b.qty !== 'number' || !Number.isInteger(b.qty) || b.qty < 1 || b.qty > 9999 ||
+      typeof b.price !== 'number' || !Number.isInteger(b.price) || b.price < 0 || b.price > 1000000 ||
+      !/^[a-f0-9-]{36}$/i.test(id))
+    return { ok: false, code: 'BAD_CREATE', error: '請確認客戶名稱、品項、數量及單價格式' };
+  name = '@' + name;
+  if (!note && tab === 'notArrived') note = '未到貨';
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { ok: false, code: 'BUSY', error: '試算表忙碌中，請稍後再試' };
+  try {
+    var sheet = gbSheet_(tab);
+    var prior = sheet.createDeveloperMetadataFinder().withKey('GB_CREATE_ID').withValue(id).find();
+    if (prior.length) {
+      var old = gbReadRow_(sheet, tab, prior[0].getLocation().getRow().getRow());
+      // 已完成的操作可安全重試；若寫入中斷，不另外新增，交由店主確認原列。
+      if (old.name === name && old.item === item && Number(old.qty.replace(/,/g, '')) === b.qty &&
+          Number(old.price.replace(/[^\d.-]/g, '')) === b.price)
+        return { ok: true, row: old };
+      return { ok: false, code: 'CONFLICT', error: '這次新增已有紀錄，請先查詢客戶並確認試算表內容' };
+    }
+    // 放在標題列下方，與原表查詢順序一致。只複製格式，不複製其他客戶的值、連結或公式。
+    sheet.insertRowsBefore(GB.FIRST_ROW, 1);
+    var row = GB.FIRST_ROW, rg = sheet.getRange(row, 1, 1, GB.LAST_COL);
+    sheet.getRange(row + 1, 1, 1, GB.LAST_COL).copyTo(rg, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    sheet.getRange(row, 1, 1, sheet.getMaxColumns()).addDeveloperMetadata('GB_CREATE_ID', id);
+    rg.clearDataValidations();
+    var values = Array(GB.LAST_COL).fill('');
+    if (tab === 'arrived') values[0] = false;
+    values[GB.COL.QTY - 1] = b.qty;
+    values[GB.COL.PRICE - 1] = b.price;
+    values[GB.COL.SUBTOTAL - 1] = '=E' + row + '*F' + row + '+H' + row + '*I' + row + '+K' + row + '*L' + row;
+    rg.setValues([values]);
+    // RichText 寫入純文字，商品或備註即使以「=」開頭也不會成為公式。
+    [[GB.COL.NOTE, note], [GB.COL.NAME, name], [GB.COL.ITEM, item]].forEach(function (v) {
+      sheet.getRange(row, v[0]).setRichTextValue(SpreadsheetApp.newRichTextValue().setText(v[1]).build());
+    });
+    if (tab === 'arrived') sheet.getRange(row, GB.COL.CHECK).insertCheckboxes();
+    sheet.getRange(row, GB.COL.QTY).setNumberFormat('0');
+    sheet.getRange(row, GB.COL.PRICE).setNumberFormat('"$"#,##0');
+    sheet.getRange(row, GB.COL.SUBTOTAL).setNumberFormat('"$"#,##0');
+    SpreadsheetApp.flush();
+    var after = gbReadRow_(sheet, tab, row);
+    gbLog_(b.actor, tab, after, { checked: '新增', note: '' }, { checked: after.checked, note: after.note });
+    return { ok: true, row: after };
+  } finally { lock.releaseLock(); }
 }
 
 // ===== 修改 =====
@@ -196,7 +252,7 @@ function gbUpdate_(b) {
 /** 寫一筆紀錄到「團購查詢紀錄」分頁（沒有就建立）。紀錄失敗不影響主要動作。 */
 function gbLog_(actor, tab, cur, before, after) {
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(GB.LOG_SHEET);
+    var ss = SpreadsheetApp.openById(GB.SPREADSHEET_ID), sh = ss.getSheetByName(GB.LOG_SHEET);
     if (!sh) {
       sh = ss.insertSheet(GB.LOG_SHEET);
       sh.appendRow(['時間', '操作人', '分頁', '列', '客戶', '品項', '勾選（前→後）', '備註（前→後）']);
@@ -206,6 +262,6 @@ function gbLog_(actor, tab, cur, before, after) {
       Utilities.formatDate(new Date(), GB.TZ, 'yyyy/MM/dd HH:mm:ss'), String(actor || '').slice(0, 60),
       GB.TABS[tab].label, cur.row, cur.name, cur.item,
       before.checked + ' → ' + after.checked, before.note + ' → ' + after.note
-    ]);
+    ].map(function (v) { return typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v; }));
   } catch (err) { console.error('log failed: ' + err); }
 }

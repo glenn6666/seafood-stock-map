@@ -2,7 +2,7 @@ import {useMemo,useState} from "react";
 import {inventoryFetch} from "../lib/pages-api";
 import {errorText} from "../lib/api-config";
 import "./groupbuy.css";
-/** 後台「團購查詢」：資料都在 Google 試算表，這裡只是透過 Worker 查詢／勾選／改備註。 */
+/** 團購資料由 Worker 驗證登入後查詢、新增及更新，並同步 Google 試算表。 */
 export type GbRow={tab:"arrived"|"notArrived";row:number;fp:string;checked:boolean;canTick:boolean;note:string;name:string;item:string;qty:string;price:string;subtotal:string;photo:string;pickedAt:string};
 const TAB_LABEL={arrived:"已到貨",notArrived:"未到貨（預購中）"} as const;
 export const rowKey=(r:Pick<GbRow,"tab"|"row"|"fp">)=>`${r.tab}:${r.row}:${r.fp}`;
@@ -15,6 +15,9 @@ export function groupByCustomer(rows:GbRow[]){
 async function parse(r:Response){let d:any=null;try{d=await r.json()}catch{}return d}
 
 export default function Groupbuy(){
+ const [adding,setAdding]=useState(false),[saving,setSaving]=useState(false),[createError,setCreateError]=useState("");
+ const emptyDraft=()=>({name:"",item:"",qty:"1",price:"",note:"",tab:"arrived" as GbRow["tab"],requestId:crypto.randomUUID()});
+ const [newOrder,setNewOrder]=useState(emptyDraft);
  const [q,setQ]=useState(""),[rows,setRows]=useState<GbRow[]|null>(null),[loading,setLoading]=useState(false),[msg,setMsg]=useState(""),[err,setErr]=useState(""),
   [truncated,setTruncated]=useState(false),[showPicked,setShowPicked]=useState(false),[busy,setBusy]=useState<Record<string,boolean>>({}),[drafts,setDrafts]=useState<Record<string,string>>({}),[lastQ,setLastQ]=useState("");
  async function search(keyword=q){
@@ -27,6 +30,20 @@ export default function Groupbuy(){
  }
  const groups=useMemo(()=>groupByCustomer((rows??[]).filter(r=>showPicked||!r.checked)),[rows,showPicked]);
  const hiddenPicked=(rows??[]).filter(r=>r.checked).length;
+ function editNewOrder(change:Partial<typeof newOrder>){setNewOrder(d=>({...d,...change,requestId:crypto.randomUUID()}));setCreateError("")}
+ async function create(){
+  if(saving)return;
+  setSaving(true);setCreateError("");setErr("");setMsg("");
+  try{
+   const res=await inventoryFetch("/api/groupbuy/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...newOrder,qty:Number(newOrder.qty),price:Number(newOrder.price)})});
+   if(!res.ok)throw new Error(await errorText(res,"新增未確認完成，請先查詢客戶確認"));
+   const {row}: {row:GbRow}=await res.json();
+   const keyword=row.name.replace(/^@/,"");setQ(keyword);setLastQ(keyword);setRows([row]);setTruncated(false);setDrafts({});
+   setMsg(`已新增並同步：${row.name}／${row.item}，小計 NT$${(Number(newOrder.qty)*Number(newOrder.price)).toLocaleString()}。可按「重新整理」查詢這位客戶的所有品項。`);
+   setAdding(false);setNewOrder(emptyDraft());
+  }catch(e){setCreateError((e instanceof Error?e.message:"連線中斷，請先查詢客戶確認是否新增成功")+"；重試同一份表單不會重複新增。")}
+  finally{setSaving(false)}
+ }
  async function update(r:GbRow,set:{checked?:boolean;note?:string}){
   const k=rowKey(r);setBusy(b=>({...b,[k]:true}));setErr("");setMsg("");
   try{
@@ -47,6 +64,21 @@ export default function Groupbuy(){
  return <main className="admin-page groupbuy">
   <h1>團購查詢</h1>
   <p className="admin-hint">查客戶的團購品項，幫客人勾選「已取貨」或修改備註。所有變更會直接同步到團購 Google 試算表（「團購登記表」＝已到貨、「結單未到貨」＝未到貨）。備註含「釋出」或「多」的未取貨品項，會出現在顧客查詢頁的現貨專區，請小心修改。</p>
+  <button type="button" className="gb-add-button" disabled={saving} aria-expanded={adding} onClick={()=>{setAdding(v=>!v);setCreateError("")}}>＋ 新增團購</button>
+  {adding&&<form className="admin-card gb-create" onSubmit={e=>{e.preventDefault();create()}}>
+   <h2>新增團購</h2>
+   <fieldset disabled={saving}>
+    <label>客戶名稱<span className="gb-name-input"><span aria-hidden="true">@</span><input aria-label="新增客戶名稱" required maxLength={60} placeholder="群組暱稱" value={newOrder.name} onChange={e=>editNewOrder({name:e.target.value.replace(/^[@＠\s]+/,"")})}/></span><small>名稱前自動加 @，已輸入的 @ 不會重複。</small></label>
+    <label>品項<input required maxLength={200} placeholder="商品名稱" value={newOrder.item} onChange={e=>editNewOrder({item:e.target.value})}/></label>
+    <label>數量<input required type="number" inputMode="numeric" min={1} max={9999} step={1} value={newOrder.qty} onChange={e=>editNewOrder({qty:e.target.value})}/></label>
+    <label>單價（元）<input required type="number" inputMode="numeric" min={0} max={1000000} step={1} placeholder="每份價格" value={newOrder.price} onChange={e=>editNewOrder({price:e.target.value})}/></label>
+    <label>到貨狀態<select value={newOrder.tab} onChange={e=>editNewOrder({tab:e.target.value as GbRow["tab"]})}><option value="arrived">已到貨</option><option value="notArrived">未到貨（預購中）</option></select></label>
+    <label>備註（選填）<input maxLength={200} placeholder={newOrder.tab==="notArrived"?"未到貨":"例如：訂金已付"} value={newOrder.note} onChange={e=>editNewOrder({note:e.target.value})}/></label>
+   </fieldset>
+   <p className="gb-create-total">小計 <strong>NT$ {(Number(newOrder.qty||0)*Number(newOrder.price||0)).toLocaleString()}</strong></p>
+   {createError&&<p className="admin-error" role="alert">{createError}</p>}
+   <div className="gb-create-actions"><button disabled={saving}>{saving?"正在同步…":"新增並同步試算表"}</button><button type="button" disabled={saving} onClick={()=>setAdding(false)}>取消</button></div>
+  </form>}
   <form className="admin-filter" onSubmit={e=>{e.preventDefault();search()}}>
    <input aria-label="客戶名稱" placeholder="輸入客戶名稱（可只輸入一部分）" value={q} onChange={e=>setQ(e.target.value)} autoCapitalize="none"/>
    <button disabled={loading}>{loading?"查詢中…":"查詢"}</button>
