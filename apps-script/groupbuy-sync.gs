@@ -138,7 +138,11 @@ function gbSheetView_(b) {
 function gbProducts_(q) {
   q = gbText_(q).toLowerCase();
   if (q.length > 200) return { ok: false, code: 'BAD_QUERY' };
-  var out = [], seen = Object.create(null), more = false;
+  var names = null, cache = CacheService.getScriptCache(), key = 'GB_PRODUCT_NAMES_V1';
+  try { names = JSON.parse(cache.get(key) || 'null'); } catch (_) {}
+  if (!Array.isArray(names)) {
+  names = [];
+  var seen = Object.create(null);
   ['arrived', 'notArrived'].forEach(function (tab) {
     var sheet = gbSheet_(tab), last = sheet.getLastRow();
     if (last < 2) return;
@@ -146,13 +150,18 @@ function gbProducts_(q) {
     values.forEach(function (row) {
       [0, 3, 6].forEach(function (col) {
         var name = gbText_(row[col]);
-        if (!name || name.toLowerCase().indexOf(q) < 0 || seen[name]) return;
+        if (!name || seen[name]) return;
         seen[name] = true;
-        if (out.length < 50) out.push(name); else more = true;
+        names.push(name);
       });
     });
   });
-  return { ok: true, products: out, truncated: more };
+  // CacheService 每筆上限 100KB；只快取商品名稱，沒有客戶或訂單資料。
+  var encoded = JSON.stringify(names);
+  if (encoded.length < 25000) { try { cache.put(key, encoded, 120); } catch (_) {} }
+  }
+  var matches = names.filter(function (name) { return name.toLowerCase().indexOf(q) >= 0; });
+  return { ok: true, products: matches.slice(0, 50), truncated: matches.length > 50 };
 }
 function gbSearch_(q) {
   q = gbText_(q);
@@ -220,6 +229,7 @@ function gbCreate_(b) {
     sheet.getRange(row, GB.COL.PRICE).setNumberFormat('"$"#,##0');
     sheet.getRange(row, GB.COL.SUBTOTAL).setNumberFormat('"$"#,##0');
     SpreadsheetApp.flush();
+    try { CacheService.getScriptCache().remove('GB_PRODUCT_NAMES_V1'); } catch (_) {}
     var after = gbReadRow_(sheet, tab, row);
     gbLog_(b.actor, tab, after, { checked: '新增', note: '' }, { checked: after.checked, note: after.note });
     return { ok: true, row: after };

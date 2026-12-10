@@ -35,7 +35,7 @@ class FakeSheet{
  get writes(){return this._w??=[]}
 }
 function loadScript(sheets,props={SECRET:"s".repeat(20)}){
- const logs=[];
+ const logs=[],cache=new Map();
  const ss={sheets,getSheets:()=>sheets,getSheetByName:n=>sheets.find(s=>s.name===n)??null,
   insertSheet:n=>{const s=new FakeSheet(999,[]);s.name=n;s.appendRow=r=>s.data.push(r);s.setFrozenRows=()=>{};sheets.push(s);return s}};
  const ctx={console,JSON,Number,String,Boolean,Array,Math,Date,Error,
@@ -43,10 +43,11 @@ function loadScript(sheets,props={SECRET:"s".repeat(20)}){
   ContentService:{MimeType:{JSON:"json"},createTextOutput:t=>({t,setMimeType(){return this}})},
   PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]??null,setProperty:(k,v)=>{props[k]=v}})},
   Logger:{log:message=>logs.push(message)},
+  CacheService:{getScriptCache:()=>({get:k=>cache.get(k)??null,put:(k,v)=>cache.set(k,v),remove:k=>cache.delete(k)})},
   LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
   Utilities:{formatDate:()=>"2026/12/09 18:30",getUuid:randomUUID}};
  vm.createContext(ctx);vm.runInContext(readFileSync(new URL("../apps-script/groupbuy-sync.gs",import.meta.url),"utf8"),ctx);
- return {ss,setup:()=>ctx.setupSecret(),logs,post:body=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({secret:props.SECRET,...body})}}).t),raw:b=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify(b)}}).t)};
+ return {ss,cache,setup:()=>ctx.setupSecret(),logs,post:body=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({secret:props.SECRET,...body})}}).t),raw:b=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify(b)}}).t)};
 }
 const H=["","備註","","品項","數量","金額","小計","照片","","","","","小計","","",""];
 const mk=(chk,note,name,item,qty,price,photo="",picked="")=>[chk,note,name,item,qty,price,"","","","","","",price,photo,"",picked];
@@ -79,7 +80,13 @@ await t("商品關鍵字：跨兩分頁與 D/G/J 欄搜尋、去重、限制數�
  const r=f.post({action:"products",q:"蝦"});assert.deepEqual(r.products,["蝦","白蝦","蝦仁"]);assert.equal(JSON.stringify(r).includes("測試甲"),false);
  assert.ok(f.post({action:"products",q:""}).products.includes("蟹"));
  for(let i=0;i<60;i++)f.arrived.data.push(mk(false,"","@客戶","蝦"+i,1,1));
+ f.cache.clear();
  const limited=f.post({action:"products",q:"蝦"});assert.equal(limited.products.length,50);assert.equal(limited.truncated,true);assert.equal(f.arrived.writes.length,0);
+});
+await t("商品名稱快取不保存客戶資料，新增後立即失效並可找到新品項",()=>{
+ const f=fixture();f.post({action:"products",q:""});assert.equal(f.cache.size,1);assert.equal([...f.cache.values()].join("").includes("測試甲"),false);
+ const result=f.post({action:"create",tab:"arrived",name:"新客戶",item:"新品鱸魚",qty:1,price:100,note:"",requestId:randomUUID()});assert.equal(result.ok,true);assert.equal(f.cache.size,0);
+ assert.deepEqual(f.post({action:"products",q:"新品"}).products,["新品鱸魚"]);
 });
 await t("勾選：只改 A 欄與 P 欄（取貨時間），其他不動",()=>{const f=fixture();const row=f.post({action:"search",q:"測試乙"}).rows[0];
  const r=f.post({action:"update",tab:"arrived",row:row.row,fp:row.fp,expect:{checked:false,note:""},set:{checked:true},actor:"小王"});
