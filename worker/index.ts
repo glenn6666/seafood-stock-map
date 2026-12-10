@@ -42,6 +42,11 @@ async function pbkdf2(password:string,salt:string,iter:number){
 function checkPassword(p:unknown):string{
  if(typeof p!=="string"||p.length<8||p.length>200)throw new HttpError(400,"密碼需為 8～200 個字元");return p;
 }
+function checkDisplayName(v:unknown):string{
+ if(typeof v!=="string")throw new HttpError(400,"顯示名稱格式不正確");
+ const n=v.trim();if(!n)throw new HttpError(400,"顯示名稱不能空白");
+ if([...n].length>40)throw new HttpError(400,"顯示名稱最多 40 個字");return n;
+}
 function checkUsername(u:unknown):string{
  if(typeof u!=="string"||!/^[A-Za-z0-9_.-]{3,40}$/.test(u))throw new HttpError(400,"帳號需為 3～40 個英數字元（可含 _ . -）");return u.toLowerCase();
 }
@@ -63,7 +68,7 @@ async function authenticate(request:Request,env:Env):Promise<Actor|null>{
  if(!h.startsWith("Bearer ")||h.length>1024)return null;
  const token=h.slice(7);
  const row=await env.DB.prepare(`SELECT u.id,u.role,u.username FROM sessions s JOIN users u ON u.id=s.user_id
-  WHERE s.id=? AND s.revoked=0 AND s.expires_at>? AND u.active=1 AND s.token_version=u.token_version`).bind(await sha256(token),nowIso()).first<{id:string;role:Role;username:string}>();
+  WHERE s.id=? AND s.revoked=0 AND s.expires_at>? AND u.active=1 AND u.deleted_at IS NULL AND s.token_version=u.token_version`).bind(await sha256(token),nowIso()).first<{id:string;role:Role;username:string}>();
  if(row)return {kind:"user",id:row.id,role:row.role,username:row.username};
  // 舊版共用管理密碼：管理員在「帳號」頁停用前都有效（管理員權限）
  if(await sameSecret(h,`Bearer ${env.INVENTORY_TOKEN}`)&&await legacyEnabled(env))return {kind:"legacy",role:"admin"};
@@ -404,7 +409,7 @@ async function setStatus(env:Env,id:string,status:string){
 
 // ---------- 帳號 ----------
 async function listUsers(env:Env){
- const {results}=await env.DB.prepare("SELECT id,username,display_name,role,active,created_at FROM users ORDER BY created_at").all<any>();
+ const {results}=await env.DB.prepare("SELECT id,username,display_name,role,active,created_at FROM users WHERE deleted_at IS NULL ORDER BY created_at").all<any>();
  return {users:results.map(u=>({id:u.id,username:u.username,displayName:u.display_name,role:u.role,active:!!u.active,createdAt:u.created_at}))};
 }
 async function insertUser(env:Env,b:any,onlyIfEmpty:boolean){
@@ -417,9 +422,11 @@ async function insertUser(env:Env,b:any,onlyIfEmpty:boolean){
  return {id,username,role};
 }
 async function updateUser(env:Env,actor:Actor,id:string,b:any){
- const u=await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(id).first<any>();if(!u)throw new HttpError(404,"找不到帳號");
+ const u=await env.DB.prepare("SELECT * FROM users WHERE id=? AND deleted_at IS NULL").bind(id).first<any>();if(!u)throw new HttpError(404,"找不到帳號");
  const sets:string[]=[],binds:unknown[]=[];let revoke=false;
- if(b.displayName!==undefined){sets.push("display_name=?");binds.push(String(b.displayName).slice(0,40))}
+ if(b.displayName!==undefined){sets.push("display_name=?");binds.push(checkDisplayName(b.displayName))}
+ if(b.username!==undefined){const n=checkUsername(typeof b.username==="string"?b.username.trim():b.username);
+  if(n!==u.username){if(await env.DB.prepare("SELECT 1 FROM users WHERE username=?").bind(n).first())throw new HttpError(409,"帳號已被使用（含已刪除的帳號）");sets.push("username=?");binds.push(n)}}
  if(b.role!==undefined){if(!["admin","staff"].includes(b.role))throw new HttpError(400,"角色不正確");sets.push("role=?");binds.push(b.role);revoke=true}
  if(b.active!==undefined){if(typeof b.active!=="boolean")throw new HttpError(400,"格式不正確");sets.push("active=?");binds.push(b.active?1:0);if(!b.active)revoke=true}
  if(b.password!==undefined){const p=checkPassword(b.password),salt=randomToken(16);sets.push("pw_hash=?,pw_salt=?,pw_iter=?");binds.push(await pbkdf2(p,salt,PBKDF2_ITER),salt,PBKDF2_ITER);revoke=true}
@@ -427,11 +434,28 @@ async function updateUser(env:Env,actor:Actor,id:string,b:any){
  const demoting=u.role==="admin"&&u.active&&((b.role&&b.role!=="admin")||b.active===false);
  if(demoting){const n=(await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role='admin' AND active=1").first<{n:number}>())!.n;if(n<=1)throw new HttpError(409,"至少需保留一位啟用中的管理員")}
  if(revoke)sets.push("token_version=token_version+1");
- await env.DB.batch([
-  env.DB.prepare(`UPDATE users SET ${sets.join(",")} WHERE id=?`).bind(...binds,id),
+ try{await env.DB.batch([
+  env.DB.prepare(`UPDATE users SET ${sets.join(",")} WHERE id=? AND deleted_at IS NULL`).bind(...binds,id),
   ...(revoke?[env.DB.prepare("UPDATE sessions SET revoked=1 WHERE user_id=?").bind(id)]:[]),
- ]);
+ ]);}catch(e){if(sets.includes("username=?")&&/UNIQUE/i.test(String((e as Error)?.message??e)))throw new HttpError(409,"帳號已被使用（含已刪除的帳號）");throw e}
  return {ok:true,selfRevoked:revoke&&actor.kind==="user"&&actor.id===id};
+}
+// 軟刪除：保留資料列與歷史紀錄，只標記 deleted_at、停用並讓所有登入失效；已刪除帳號不會出現在清單，也不能登入。
+async function deleteUser(env:Env,actor:Actor,id:string){
+ const u=await env.DB.prepare("SELECT * FROM users WHERE id=? AND deleted_at IS NULL").bind(id).first<any>();if(!u)throw new HttpError(404,"找不到帳號");
+ if(actor.kind==="user"&&actor.id===id)throw new HttpError(409,"不能刪除自己的帳號");
+ const owner=(await env.DB.prepare("SELECT value FROM settings WHERE key='ledger_owner'").first<{value:string}>())?.value;
+ if(owner&&owner===id)throw new HttpError(409,"此帳號是記帳的負責人，請先在記帳解除「只限負責人」再刪除");
+ const stmts=[
+  env.DB.prepare("UPDATE users SET deleted_at=?,active=0,token_version=token_version+1 WHERE id=? AND deleted_at IS NULL").bind(nowIso(),id),
+  env.DB.prepare("UPDATE sessions SET revoked=1 WHERE user_id=?").bind(id),
+ ];
+ if(u.role==="admin"&&u.active){
+  // 與更新放在同一個交易：若刪除後沒有任何啟用中的管理員，寫入 ok=0 觸發 _guard 的 CHECK 讓整批回滾
+  stmts.push(env.DB.prepare("INSERT OR REPLACE INTO _guard (id,ok) SELECT 1, CASE WHEN EXISTS (SELECT 1 FROM users WHERE role='admin' AND active=1 AND deleted_at IS NULL) THEN 1 ELSE 0 END"));
+ }
+ try{await env.DB.batch(stmts)}catch(e){if(String((e as Error)?.message??e).includes("CHECK"))throw new HttpError(409,"至少需保留一位啟用中的管理員");throw e}
+ return {ok:true};
 }
 
 // ---------- 路由 ----------
@@ -477,7 +501,7 @@ async function route(request:Request,env:Env,url:URL):Promise<unknown>{
  // 登入／首位管理員
  if(p==="/api/auth/login"&&m==="POST"){
   const b=await readJson(request);
-  const u=typeof b.username==="string"?await env.DB.prepare("SELECT * FROM users WHERE username=?").bind(b.username.toLowerCase()).first<any>():null;
+  const u=typeof b.username==="string"?await env.DB.prepare("SELECT * FROM users WHERE username=? AND deleted_at IS NULL").bind(b.username.toLowerCase()).first<any>():null;
   const pw=typeof b.password==="string"?b.password.slice(0,200):"";
   const ok=u?await sameSecret(await pbkdf2(pw,u.pw_salt,u.pw_iter),u.pw_hash):(await pbkdf2(pw,"x",PBKDF2_ITER),false);
   if(!u||!ok||!u.active)throw new HttpError(401,"帳號或密碼不正確");
@@ -545,6 +569,8 @@ async function route(request:Request,env:Env,url:URL):Promise<unknown>{
  if(p==="/api/users"&&m==="POST"){const a=requireRole(actor,"admin");if(a.kind==="legacy"&&await userCount(env)===0)throw new HttpError(403,"請先建立第一位管理員");return {user:await insertUser(env,await readJson(request),false)}}
  const um=p.match(/^\/api\/users\/([0-9a-f-]{36})$/);
  if(um&&m==="PATCH"){const a=requireRole(actor,"admin");return updateUser(env,a,um[1],await readJson(request))}
+ const ud=p.match(/^\/api\/users\/([0-9a-f-]{36})\/delete$/);
+ if(ud&&m==="POST"){const a=requireRole(actor,"admin");return deleteUser(env,a,ud[1])}
  throw new HttpError(404,"Not found");
 }
 
