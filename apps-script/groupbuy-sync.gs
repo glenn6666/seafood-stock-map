@@ -89,9 +89,12 @@ function gbReadRow_(sheet, tab, rowNo) {
   var vals = rg.getValues()[0], disp = rg.getDisplayValues()[0], c = GB.COL, cfg = GB.TABS[tab];
   var dv = sheet.getRange(rowNo, c.CHECK).getDataValidation();
   var canTick = !!dv && dv.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX;
+  var metadata = sheet.getRange(rowNo, 1, 1, sheet.getMaxColumns()).getDeveloperMetadata();
+  var createdId = '';
+  metadata.forEach(function (m) { if (m.getKey() === 'GB_CREATE_ID') createdId = m.getValue(); });
   return {
     tab: tab, row: rowNo,
-    fp: gbFp_(disp),
+    fp: gbFp_(disp) + (createdId ? '\u001f' + createdId : ''),
     checked: gbIsChecked_(vals[c.CHECK - 1]),
     canTick: canTick,
     note: gbText_(disp[c.NOTE - 1]),

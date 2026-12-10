@@ -25,6 +25,7 @@ class FakeSheet{
    setRichTextValue:v=>{(s.data[r-1]??=[])[c-1]=v.text;s.writes.push([r,c,v.text])},
    setNumberFormat(){return this},copyTo(){},clearDataValidations(){},insertCheckboxes(){s.data[r-1][c-1]=false},
    addDeveloperMetadata:(key,value)=>{(s.metadata??=[]).push({row:r,key,value})},
+   getDeveloperMetadata:()=> (s.metadata??[]).filter(m=>m.row===r).map(m=>({getKey:()=>m.key,getValue:()=>m.value})),
    clearContent:()=>{(s.data[r-1]??=[])[c-1]="";s.writes.push([r,c,""])},
    getDataValidation:()=>s.checkbox&&c===1?{getCriteriaType:()=>"CHECKBOX"}:null,
    createTextFinder:text=>{let exact=false,cs=true;const f={matchCase:v=>(cs=v,f),matchEntireCell:v=>(exact=v,f),
@@ -112,6 +113,12 @@ await t("新增：同一請求重試或原列移動都不會重複登記",()=>{
  const f=fixture(),a=f.post(createBody),count=f.arrived.data.length;
  assert.equal(f.post(createBody).row.row,a.row.row);assert.equal(f.arrived.data.length,count);
  f.arrived.insertRowsBefore(2,1);assert.equal(f.post(createBody).row.row,3);assert.equal(f.arrived.data.length,count+1);
+});
+await t("新增相同品項後，舊畫面勾選仍定位原訂單，不會寫到新增列",()=>{
+ const f=fixture();f.arrived.data.splice(4,1);const old=f.post({action:"search",q:"測試甲"}).rows[0];
+ const created=f.post({...createBody,name:"測試甲",item:"蝦",qty:1,price:95,note:""});assert.equal(created.ok,true);assert.notEqual(created.row.fp,old.fp);
+ const changed=f.post({action:"update",tab:old.tab,row:old.row,fp:old.fp,expect:{checked:false,note:""},set:{checked:true}});
+ assert.equal(changed.ok,true);assert.equal(changed.row.row,3);assert.equal(f.arrived.data[1][0],false);assert.equal(f.arrived.data[2][0],true);
 });
 await t("新增未到貨：補上未到貨備註、不建立可勾選取貨狀態",()=>{
  const f=fixture(),r=f.post({...createBody,tab:"notArrived",note:"",price:0});assert.equal(r.ok,true);assert.equal(r.row.tab,"notArrived");assert.equal(r.row.note,"未到貨");assert.equal(r.row.canTick,false);assert.equal(r.row.subtotal,"0");assert.equal(f.notArr.data[1][0],"");

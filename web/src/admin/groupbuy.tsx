@@ -63,6 +63,7 @@ export default function Groupbuy(){
  }
  return <main className="admin-page groupbuy">
   <h1>團購查詢</h1>
+  <p className="admin-hint"><a href={import.meta.env.BASE_URL+"groupbuy-privacy.html"} target="_blank" rel="noopener noreferrer">團購同步資料使用與隱私說明</a></p>
   <p className="admin-hint">查客戶的團購品項，幫客人勾選「已取貨」或修改備註。所有變更會直接同步到團購 Google 試算表（「團購登記表」＝已到貨、「結單未到貨」＝未到貨）。備註含「釋出」或「多」的未取貨品項，會出現在顧客查詢頁的現貨專區，請小心修改。</p>
   <button type="button" className="gb-add-button" disabled={saving} aria-expanded={adding} onClick={()=>{setAdding(v=>!v);setCreateError("")}}>＋ 新增團購</button>
   {adding&&<form className="admin-card gb-create" onSubmit={e=>{e.preventDefault();create()}}>
