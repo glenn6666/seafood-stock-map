@@ -191,6 +191,19 @@ body>h2,.warning-text{display:none!important}.search-container{box-shadow:none!i
 .card{border:1px solid #e2e5df!important;border-radius:14px!important;box-shadow:none!important}
 html[data-mode=lookup] #releasedArea{display:none}
 html[data-mode=stock] .search-box,html[data-mode=stock] #selectionArea,html[data-mode=stock] #results,html[data-mode=stock] #imageOutput{display:none!important}
+.stock-pick{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid #eee}
+.stock-stepper{display:flex;align-items:center;gap:4px;border:1px solid #c7d8db;border-radius:30px;padding:3px;background:#fff}
+.stock-stepper button{width:42px;height:42px;border:0;border-radius:50%;font-size:22px;background:#edf5f5;color:#123e47;cursor:pointer}
+.stock-stepper button:disabled{opacity:.35;cursor:default}
+.stock-stepper input{width:56px;flex:none;text-align:center;padding:8px 2px;border:0;appearance:textfield;-moz-appearance:textfield}
+.stock-stepper input::-webkit-inner-spin-button,.stock-stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.stock-subtotal{color:#123e47}.stock-order{background:#f5faf9;border:1px solid #cfdfdf;border-radius:14px;padding:20px;margin:20px 0;color:#123e47}
+.stock-order h3{margin:0 0 14px}.stock-order label{display:block;font-weight:700;margin-top:20px}.stock-required{color:#a04a19}
+.stock-order input{width:100%;margin-top:8px;background:#fff}.stock-order input:focus-visible,.stock-stepper button:focus-visible,.stock-order a:focus-visible,.stock-order button:focus-visible{outline:3px solid #e4ac43;outline-offset:2px}
+#stockSelected{white-space:pre-line;line-height:1.8;overflow-wrap:anywhere}.stock-total{font-size:1.25em;font-weight:900;border-top:1px solid #cfdfdf;padding-top:12px}
+.stock-help{font-size:.88em;color:#5b7478;line-height:1.7}.stock-notice{color:#9b481a;line-height:1.6}.stock-notice:empty{display:none}
+.stock-order details{margin:16px 0}.stock-order summary{cursor:pointer}.stock-order pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.9em;background:#fff;border-radius:8px;padding:12px;user-select:text}
+.stock-send,.stock-copy{display:block;width:100%;border:0;border-radius:10px;padding:14px;font-size:16px;font-weight:700;cursor:pointer}.stock-send{background:#087a54;color:#fff}.stock-send:disabled{opacity:.5;cursor:default}.stock-copy{margin-top:10px;background:#e2eeec;color:#123e47}.stock-official{display:block;text-align:center;margin:12px 0;color:#087a54}
 </style><script>document.documentElement.dataset.mode=new URLSearchParams(location.search).get('mode')==='stock'?'stock':'lookup';</script></head>
 <body>
 
@@ -371,6 +384,10 @@ html[data-mode=stock] .search-box,html[data-mode=stock] #selectionArea,html[data
 
     // DOM 就緒就開始抓資料（不用等字型、html2canvas 等外部檔案載完）
     document.addEventListener('DOMContentLoaded', async function() {
+        if (document.documentElement.dataset.mode === 'stock') {
+            try { await import(new URL('group-buy/stock-order.js?v=20261210', location.href).href); }
+            catch (error) { console.error('Stock order controls could not load', error); }
+        }
         document.getElementById('searchBtn').addEventListener('click', () => searchNames());
         document.getElementById('nameInput').addEventListener('keydown', e => {
             if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); searchNames(); }
@@ -501,6 +518,17 @@ html[data-mode=stock] .search-box,html[data-mode=stock] #selectionArea,html[data
     }
 
     function showReleasedItems() {
+        if (document.documentElement.dataset.mode === 'stock' && window.AnxingStockOrder) {
+            AnxingStockOrder.render(arrivedRows, {
+                escape: escapeHtml,
+                photo: (name, url) => safeImgUrl(stockPhotoUrl(name, url)),
+                description: stockDescHtml,
+                stale: () => !!loadPromise || !dataLoadedAt || Date.now() - dataLoadedAt > STALE_MS,
+                refresh: loadData,
+                rows: () => arrivedRows
+            });
+            return;
+        }
         const releasedArea = document.getElementById('releasedArea');
         let releasedHtml = `<div class="section-header header-released">🎁 團購好康現貨專區 (現貨免等待)</div>`;
         let hasReleased = false;
