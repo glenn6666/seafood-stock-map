@@ -19,6 +19,7 @@ export function GroupbuySheet({revision}:{revision:number}){
   return ()=>controller.abort();
  },[tab,page,reload,revision]);
  const current=data?.tab===tab?data:null;
+ const columns=tab==="arrived"?SHEET_COLUMNS.filter(c=>c!==6&&c!==7):SHEET_COLUMNS;
  return <aside className="gb-sheet admin-card" aria-label="團購試算表唯讀檢視">
   <div className="gb-sheet-heading"><h2>團購試算表</h2><span className="tag">唯讀</span><button type="button" disabled={loading} onClick={()=>setReload(v=>v+1)}>重新整理試算表</button></div>
   <p className="admin-hint">可上下、左右捲動查看，不能在這裡編輯。新增、取貨及備註請使用右側功能。</p>
@@ -26,8 +27,8 @@ export function GroupbuySheet({revision}:{revision:number}){
   {error&&<p role="alert" className="admin-error">{error}</p>}
   {loading&&<p role="status">正在讀取試算表…</p>}
   <div className="gb-sheet-scroll" role="region" aria-label="可捲動的唯讀試算表" tabIndex={0} aria-busy={loading}>
-   {current&&!error&&<table><thead><tr><th scope="col">列</th>{SHEET_COLUMNS.map(c=><th scope="col" key={c} data-sheet-column={String.fromCharCode(65+c)}><small>{String.fromCharCode(65+c)}</small>{c===12?"小計":c===6&&current.headers[c]?.includes("小計")?"原 G 欄":current.headers[c]||"　"}</th>)}</tr></thead>
-    <tbody>{current.rows.map((cells,r)=><tr key={r}><th scope="row">{current.rowNumbers?.[r]??current.page*100+r+2}</th>{SHEET_COLUMNS.map(c=><td key={c} data-sheet-column={String.fromCharCode(65+c)} className={[5,8,11,12].includes(c)?"gb-sheet-money":""}>{c===0&&/^(TRUE|FALSE)$/i.test(cells[c]??"")?<span aria-label={cells[c].toUpperCase()==="TRUE"?"已取貨":"未取貨"}>{cells[c].toUpperCase()==="TRUE"?"☑":"☐"}</span>:cells[c]||""}</td>)}</tr>)}</tbody></table>}
+   {current&&!error&&<table><thead><tr><th scope="col">列</th>{columns.map(c=><th scope="col" key={c} data-sheet-column={String.fromCharCode(65+c)}><small>{String.fromCharCode(65+c)}</small>{c===12?"小計":c===6&&current.headers[c]?.includes("小計")?"原 G 欄":current.headers[c]||"　"}</th>)}</tr></thead>
+    <tbody>{current.rows.map((cells,r)=><tr key={r}><th scope="row">{current.rowNumbers?.[r]??current.page*100+r+2}</th>{columns.map(c=><td key={c} data-sheet-column={String.fromCharCode(65+c)} className={[5,8,11,12].includes(c)?"gb-sheet-money":""}>{c===0&&/^(TRUE|FALSE)$/i.test(cells[c]??"")?<span aria-label={cells[c].toUpperCase()==="TRUE"?"已取貨":"未取貨"}>{cells[c].toUpperCase()==="TRUE"?"☑":"☐"}</span>:cells[c]||""}</td>)}</tr>)}</tbody></table>}
    {current&&!loading&&!current.rows.length&&<p>這個分頁目前沒有資料。</p>}
   </div>
   <div className="gb-sheet-pages"><button type="button" disabled={loading||!current||current.page===0} onClick={()=>setPage(Math.max(0,(current?.page??0)-1))}>上一頁</button><span>{current?`第 ${current.page+1} / ${Math.max(1,Math.ceil(current.total/100))} 頁 · 共 ${current.total} 列`:"每頁 100 列"}</span><button type="button" disabled={loading||!current||(current.page+1)*100>=current.total} onClick={()=>setPage((current?.page??0)+1)}>下一頁</button></div>
