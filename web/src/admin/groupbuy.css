@@ -78,3 +78,14 @@
 .groupbuy .gb-arrival-group h3{font-size:22px}
 .groupbuy .gb-arrival-group h3 span,.groupbuy .gb-empty-arrived{font-size:17px}
 .groupbuy .gb-product-results{top:88px}
+
+/* F 欄金額保留在可視區內，避免左右兩區並排時只露出部分數字。 */
+.groupbuy .gb-sheet th,.groupbuy .gb-sheet td{box-sizing:border-box}
+.groupbuy .gb-sheet tr>:nth-child(2){display:none}
+.groupbuy .gb-sheet tr>:nth-child(3){width:80px;min-width:80px;max-width:80px;padding:10px 8px}
+.groupbuy .gb-sheet tr>:nth-child(4){width:130px;min-width:130px;max-width:130px;padding:10px 8px}
+.groupbuy .gb-sheet tr>:nth-child(5){width:180px;min-width:180px;max-width:180px;padding:10px 8px}
+.groupbuy .gb-sheet tr>:nth-child(6){width:60px;min-width:60px;max-width:60px;padding:10px 8px}
+.groupbuy .gb-sheet tr>:nth-child(7){position:sticky;right:0;left:60px;z-index:2;width:155px;min-width:155px;max-width:155px;padding:10px 8px;white-space:nowrap;background:#fff;box-shadow:-3px 0 6px #173c511a;border-left:1px solid #c5d7dc}
+.groupbuy .gb-sheet tbody tr:nth-child(even)>:nth-child(7){background:#f8fbfb}
+.groupbuy .gb-sheet thead tr>:nth-child(7){top:0;z-index:4;background:#edf4f7}
