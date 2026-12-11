@@ -3,6 +3,8 @@ import {inventoryFetch} from "../lib/pages-api";
 import {errorText} from "../lib/api-config";
 
 type SheetData={tab:string;page:number;total:number;rowNumbers:number[];headers:string[];rows:string[][]};
+// 小計固定取 M（索引 12），排在 F 單價後；原 G 欄只作原始資料保留。
+const SHEET_COLUMNS=[0,1,2,3,4,5,12,6,7,8,9,10,11,13,14,15];
 export function GroupbuySheet({revision}:{revision:number}){
  const [tab,setTab]=useState("arrived"),[page,setPage]=useState(0),[reload,setReload]=useState(0);
  const [data,setData]=useState<SheetData|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true);
@@ -24,8 +26,8 @@ export function GroupbuySheet({revision}:{revision:number}){
   {error&&<p role="alert" className="admin-error">{error}</p>}
   {loading&&<p role="status">正在讀取試算表…</p>}
   <div className="gb-sheet-scroll" role="region" aria-label="可捲動的唯讀試算表" tabIndex={0} aria-busy={loading}>
-   {current&&!error&&<table><thead><tr><th scope="col">列</th>{Array.from({length:16},(_,i)=><th scope="col" key={i}><small>{String.fromCharCode(65+i)}</small>{current.headers[i]||"　"}</th>)}</tr></thead>
-    <tbody>{current.rows.map((cells,r)=><tr key={r}><th scope="row">{current.rowNumbers?.[r]??current.page*100+r+2}</th>{Array.from({length:16},(_,c)=><td key={c} className={[5,8,11,12].includes(c)?"gb-sheet-money":""}>{c===0&&/^(TRUE|FALSE)$/i.test(cells[c]??"")?<span aria-label={cells[c].toUpperCase()==="TRUE"?"已取貨":"未取貨"}>{cells[c].toUpperCase()==="TRUE"?"☑":"☐"}</span>:cells[c]||""}</td>)}</tr>)}</tbody></table>}
+   {current&&!error&&<table><thead><tr><th scope="col">列</th>{SHEET_COLUMNS.map(c=><th scope="col" key={c} data-sheet-column={String.fromCharCode(65+c)}><small>{String.fromCharCode(65+c)}</small>{c===12?"小計":c===6&&current.headers[c]?.includes("小計")?"原 G 欄":current.headers[c]||"　"}</th>)}</tr></thead>
+    <tbody>{current.rows.map((cells,r)=><tr key={r}><th scope="row">{current.rowNumbers?.[r]??current.page*100+r+2}</th>{SHEET_COLUMNS.map(c=><td key={c} data-sheet-column={String.fromCharCode(65+c)} className={[5,8,11,12].includes(c)?"gb-sheet-money":""}>{c===0&&/^(TRUE|FALSE)$/i.test(cells[c]??"")?<span aria-label={cells[c].toUpperCase()==="TRUE"?"已取貨":"未取貨"}>{cells[c].toUpperCase()==="TRUE"?"☑":"☐"}</span>:cells[c]||""}</td>)}</tr>)}</tbody></table>}
    {current&&!loading&&!current.rows.length&&<p>這個分頁目前沒有資料。</p>}
   </div>
   <div className="gb-sheet-pages"><button type="button" disabled={loading||!current||current.page===0} onClick={()=>setPage(Math.max(0,(current?.page??0)-1))}>上一頁</button><span>{current?`第 ${current.page+1} / ${Math.max(1,Math.ceil(current.total/100))} 頁 · 共 ${current.total} 列`:"每頁 100 列"}</span><button type="button" disabled={loading||!current||(current.page+1)*100>=current.total} onClick={()=>setPage((current?.page??0)+1)}>下一頁</button></div>

@@ -89,3 +89,13 @@
 .groupbuy .gb-sheet tr>:nth-child(7){position:sticky;right:0;left:60px;z-index:2;width:155px;min-width:155px;max-width:155px;padding:10px 8px;white-space:nowrap;background:#fff;box-shadow:-3px 0 6px #173c511a;border-left:1px solid #c5d7dc}
 .groupbuy .gb-sheet tbody tr:nth-child(even)>:nth-child(7){background:#f8fbfb}
 .groupbuy .gb-sheet thead tr>:nth-child(7){top:0;z-index:4;background:#edf4f7}
+
+/* F 單價、M 小計一起保留在可視區；M 不使用舊 G 欄的公式結果。 */
+.groupbuy .gb-sheet tr>:nth-child(3){width:60px;min-width:60px;max-width:60px}
+.groupbuy .gb-sheet tr>:nth-child(4){width:120px;min-width:120px;max-width:120px}
+.groupbuy .gb-sheet tr>:nth-child(5){width:150px;min-width:150px;max-width:150px}
+.groupbuy .gb-sheet tr>:nth-child(6){width:50px;min-width:50px;max-width:50px;padding:10px 6px;white-space:nowrap}
+.groupbuy .gb-sheet tr>:nth-child(7){right:140px;width:140px;min-width:140px;max-width:140px}
+.groupbuy .gb-sheet tr>[data-sheet-column="M"]{position:sticky;right:0;left:200px;z-index:3;width:140px;min-width:140px;max-width:140px;padding:10px 8px;white-space:nowrap;background:#f0faf5;box-shadow:-3px 0 6px #173c511a;border-left:1px solid #c5d7dc;color:#096745}
+.groupbuy .gb-sheet tbody tr:nth-child(even)>[data-sheet-column="M"]{background:#eaf6ef}
+.groupbuy .gb-sheet thead tr>[data-sheet-column="M"]{top:0;z-index:5;background:#e4f2ea}
