@@ -2,7 +2,7 @@ import {useEffect,useId,useState} from "react";
 import {inventoryFetch} from "../lib/pages-api";
 import {errorText} from "../lib/api-config";
 
-type SheetData={tab:string;page:number;total:number;headers:string[];rows:string[][]};
+type SheetData={tab:string;page:number;total:number;rowNumbers:number[];headers:string[];rows:string[][]};
 export function GroupbuySheet({revision}:{revision:number}){
  const [tab,setTab]=useState("arrived"),[page,setPage]=useState(0),[reload,setReload]=useState(0);
  const [data,setData]=useState<SheetData|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true);
@@ -20,12 +20,12 @@ export function GroupbuySheet({revision}:{revision:number}){
  return <aside className="gb-sheet admin-card" aria-label="團購試算表唯讀檢視">
   <div className="gb-sheet-heading"><h2>團購試算表</h2><span className="tag">唯讀</span><button type="button" disabled={loading} onClick={()=>setReload(v=>v+1)}>重新整理試算表</button></div>
   <p className="admin-hint">可上下、左右捲動查看，不能在這裡編輯。新增、取貨及備註請使用右側功能。</p>
-  <div className="gb-sheet-tabs" aria-label="試算表分頁">{[["arrived","團購登記表（已到貨）"],["notArrived","結單未到貨"]].map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} className={tab===key?"active":""} onClick={()=>{setTab(key);setPage(0);setData(null)}}>{label}</button>)}</div>
+  <div className="gb-sheet-tabs" aria-label="試算表分頁">{[["arrived","已到貨待取"],["notArrived","未到貨"],["picked","已取貨"]].map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} className={tab===key?"active":""} onClick={()=>{setTab(key);setPage(0);setData(null)}}>{label}</button>)}</div>
   {error&&<p role="alert" className="admin-error">{error}</p>}
   {loading&&<p role="status">正在讀取試算表…</p>}
   <div className="gb-sheet-scroll" role="region" aria-label="可捲動的唯讀試算表" tabIndex={0} aria-busy={loading}>
    {current&&!error&&<table><thead><tr><th scope="col">列</th>{Array.from({length:16},(_,i)=><th scope="col" key={i}><small>{String.fromCharCode(65+i)}</small>{current.headers[i]||"　"}</th>)}</tr></thead>
-    <tbody>{current.rows.map((cells,r)=><tr key={r}><th scope="row">{current.page*100+r+2}</th>{Array.from({length:16},(_,c)=><td key={c}>{c===0&&/^(TRUE|FALSE)$/i.test(cells[c]??"")?<span aria-label={cells[c].toUpperCase()==="TRUE"?"已取貨":"未取貨"}>{cells[c].toUpperCase()==="TRUE"?"☑":"☐"}</span>:cells[c]||""}</td>)}</tr>)}</tbody></table>}
+    <tbody>{current.rows.map((cells,r)=><tr key={r}><th scope="row">{current.rowNumbers?.[r]??current.page*100+r+2}</th>{Array.from({length:16},(_,c)=><td key={c} className={[5,8,11,12].includes(c)?"gb-sheet-money":""}>{c===0&&/^(TRUE|FALSE)$/i.test(cells[c]??"")?<span aria-label={cells[c].toUpperCase()==="TRUE"?"已取貨":"未取貨"}>{cells[c].toUpperCase()==="TRUE"?"☑":"☐"}</span>:cells[c]||""}</td>)}</tr>)}</tbody></table>}
    {current&&!loading&&!current.rows.length&&<p>這個分頁目前沒有資料。</p>}
   </div>
   <div className="gb-sheet-pages"><button type="button" disabled={loading||!current||current.page===0} onClick={()=>setPage(Math.max(0,(current?.page??0)-1))}>上一頁</button><span>{current?`第 ${current.page+1} / ${Math.max(1,Math.ceil(current.total/100))} 頁 · 共 ${current.total} 列`:"每頁 100 列"}</span><button type="button" disabled={loading||!current||(current.page+1)*100>=current.total} onClick={()=>setPage((current?.page??0)+1)}>下一頁</button></div>

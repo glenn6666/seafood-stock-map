@@ -56,3 +56,25 @@
 .gb-create-total{display:flex;justify-content:space-between;align-items:center;padding:12px;background:#eef5f4;border-radius:8px}
 .gb-create-actions{display:flex;gap:10px;flex-wrap:wrap}
 @media(max-width:560px){.gb-create fieldset{grid-template-columns:1fr}.gb-create-actions button{flex:1}}
+
+/* 店員操作：放大文字，金額另加粗，避免縮在提示文字中。 */
+.admin-page.groupbuy{font-size:18px;line-height:1.6}
+.groupbuy h1{font-size:28px}.groupbuy h2{font-size:23px}
+.groupbuy .admin-hint{font-size:16px}.groupbuy .tag{font-size:16px}
+.groupbuy button{font-size:17px}.groupbuy input:not([type=checkbox]),.groupbuy select{font-size:18px;min-height:48px}
+.groupbuy .gb-create label,.groupbuy .gb-product-field label{font-size:17px}
+.groupbuy .gb-create small,.groupbuy .gb-product-results p{font-size:15px}
+.groupbuy .gb-toggle{font-size:17px}
+.groupbuy .gb-sheet table{font-size:18px;line-height:1.6}
+.groupbuy .gb-sheet th,.groupbuy .gb-sheet td{min-width:120px;padding:12px}
+.groupbuy .gb-sheet tr>:first-child{min-width:60px;max-width:60px;white-space:nowrap}
+.groupbuy .gb-sheet-money{font-size:22px;font-weight:700;color:#123e52;white-space:nowrap}
+.groupbuy .gb-sheet-pages{font-size:16px}
+.groupbuy .gb-title>strong{font-size:21px}
+.groupbuy .gb-meta{display:flex;gap:8px 18px;flex-wrap:wrap;align-items:baseline;font-size:17px;margin:6px 0 10px}
+.groupbuy .gb-meta strong{font-size:21px;color:#163f51}
+.groupbuy .gb-meta .gb-subtotal strong{font-size:25px;color:#096745}
+.groupbuy .gb-create-total strong{font-size:28px}
+.groupbuy .gb-arrival-group h3{font-size:22px}
+.groupbuy .gb-arrival-group h3 span,.groupbuy .gb-empty-arrived{font-size:17px}
+.groupbuy .gb-product-results{top:88px}

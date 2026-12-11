@@ -44,10 +44,10 @@ export async function groupbuyRoute(request:Request,env:GroupbuyEnv,url:URL,acto
  const p=url.pathname,m=request.method;
  if(p==="/api/groupbuy/sheet"&&m==="GET"){
   const tab=url.searchParams.get("tab")??"arrived",page=Number(url.searchParams.get("page")??"0");
-  if(!TABS.has(tab)||!Number.isInteger(page)||page<0||page>10000)throw new HttpError(400,"分頁不正確");
+  if((!TABS.has(tab)&&tab!=="picked")||!Number.isInteger(page)||page<0||page>10000)throw new HttpError(400,"分頁不正確");
   const d=await callScript(env,{action:"sheet",tab,page},doFetch);
   const cells=(r:unknown)=>Array.isArray(r)?r.slice(0,16).map(v=>typeof v==="string"?v.slice(0,2000):""):[];
-  return {tab,page:Math.max(0,Number(d.page)|0),total:Math.max(0,Number(d.total)|0),headers:cells(d.headers),rows:(Array.isArray(d.rows)?d.rows:[]).slice(0,100).map(cells)};
+  return {tab,page:Math.max(0,Number(d.page)|0),total:Math.max(0,Number(d.total)|0),rowNumbers:(Array.isArray(d.rowNumbers)?d.rowNumbers:[]).slice(0,100).map((v:unknown)=>Math.max(2,Number(v)|0)),headers:cells(d.headers),rows:(Array.isArray(d.rows)?d.rows:[]).slice(0,100).map(cells)};
  }
  if(p==="/api/groupbuy/products"&&m==="GET"){
   const q=text(url.searchParams.get("q")??"",200,"商品關鍵字");

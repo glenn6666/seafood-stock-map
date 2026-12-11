@@ -108,7 +108,7 @@ export default function Groupbuy(){
       {r.photo&&<img className="gb-photo" src={r.photo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e=>{e.currentTarget.style.display="none"}}/>}
       <div className="gb-body">
        <div className="gb-title"><strong>{r.item}</strong><span className={"tag"+(r.tab==="notArrived"?" warn":"")}>{TAB_LABEL[r.tab]}</span>{r.checked&&<span className="tag">已取貨{r.pickedAt?` ${r.pickedAt}`:""}</span>}</div>
-       <div className="gb-meta">數量 {r.qty||"-"}　單價 {r.price||"-"}　小計 {r.subtotal||"-"}</div>
+       <div className="gb-meta"><span>數量 <strong>{r.qty||"-"}</strong></span><span>單價 <strong>{r.price||"-"}</strong></span><span className="gb-subtotal">小計 <strong>{r.subtotal||"-"}</strong></span></div>
        <div className="gb-note">
         <input aria-label="備註" placeholder="備註" maxLength={200} value={draft} disabled={b} onChange={e=>setDrafts(d=>({...d,[k]:e.target.value}))} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing&&dirty){e.preventDefault();update(r,{note:draft})}}}/>
         <button disabled={b||!dirty} onClick={()=>update(r,{note:draft})}>{b?"儲存中…":"儲存備註"}</button>

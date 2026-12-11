@@ -124,15 +124,31 @@ function gbFindRows_(sheet, text, exact) {
 // ===== 查詢 =====
 /** 唯讀分頁：只讀固定兩個分頁的 A:P 顯示值，沒有任何寫入動作。 */
 function gbSheetView_(b) {
-  if (!GB.TABS[b.tab]) return { ok: false, code: 'BAD_TAB' };
+  if (!GB.TABS[b.tab] && b.tab !== 'picked') return { ok: false, code: 'BAD_TAB' };
   var page = Number(b.page || 0), size = 100;
   if (!Number.isInteger(page) || page < 0 || page > 10000) return { ok: false, code: 'BAD_ROW' };
-  var sheet = gbSheet_(b.tab), total = Math.max(0, sheet.getLastRow() - 1);
+  var sheet = gbSheet_(b.tab === 'picked' ? 'arrived' : b.tab), total = Math.max(0, sheet.getLastRow() - 1);
+  var numbers = null;
+  if (b.tab !== 'notArrived') {
+    var states = total ? sheet.getRange(2, 1, total, 4).getValues() : [];
+    numbers = [];
+    states.forEach(function (r, i) {
+      if (gbText_(r[2]) && gbText_(r[3]) && gbIsChecked_(r[0]) === (b.tab === 'picked')) numbers.push(i + 2);
+    });
+    total = numbers.length;
+  }
   page = Math.min(page, Math.max(0, Math.ceil(total / size) - 1));
   var start = 2 + page * size, count = Math.min(size, Math.max(0, total - page * size));
-  return { ok: true, tab: b.tab, page: page, total: total,
+  var rowNumbers = numbers ? numbers.slice(page * size, (page + 1) * size) : Array.from({length:count}, function (_, i) { return start + i; });
+  var rows = [];
+  if (rowNumbers.length) {
+    var first = rowNumbers[0], last = rowNumbers[rowNumbers.length - 1];
+    var values = sheet.getRange(first, 1, last - first + 1, GB.LAST_COL).getDisplayValues();
+    rows = rowNumbers.map(function (r) { return values[r - first]; });
+  }
+  return { ok: true, tab: b.tab, page: page, total: total, rowNumbers: rowNumbers,
     headers: sheet.getRange(1, 1, 1, GB.LAST_COL).getDisplayValues()[0],
-    rows: count ? sheet.getRange(start, 1, count, GB.LAST_COL).getDisplayValues() : [] };
+    rows: rows };
 }
 /** 品項可出現在 D/G/J 欄；跨兩表搜尋並去重，不回傳客戶資料。 */
 function gbProducts_(q) {
