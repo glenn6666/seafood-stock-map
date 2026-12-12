@@ -99,3 +99,28 @@
 .groupbuy .gb-sheet tr>[data-sheet-column="M"]{position:sticky;right:0;left:200px;z-index:3;width:140px;min-width:140px;max-width:140px;padding:10px 8px;white-space:nowrap;background:#f0faf5;box-shadow:-3px 0 6px #173c511a;border-left:1px solid #c5d7dc;color:#096745}
 .groupbuy .gb-sheet tbody tr:nth-child(even)>[data-sheet-column="M"]{background:#eaf6ef}
 .groupbuy .gb-sheet thead tr>[data-sheet-column="M"]{top:0;z-index:5;background:#e4f2ea}
+
+.gb-sheet-mobile{display:none}
+@media(max-width:640px){
+ .groupbuy .gb-sheet-scroll>table{display:none}
+ .groupbuy .gb-sheet-scroll{height:65dvh;min-height:340px;max-height:700px;border:0;background:transparent;overflow-x:hidden}
+ .groupbuy .gb-sheet-mobile{display:grid;gap:12px;padding:2px}
+ .gb-sheet-mobile-card{min-width:0;border:1px solid #cbdfe0;border-radius:12px;padding:14px;background:#fff;overflow-wrap:anywhere}
+ .gb-sheet-mobile-heading{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center;color:#526c7a;font-size:15px;margin-bottom:10px}
+ .gb-sheet-mobile-card dl{margin:0;display:grid;gap:12px}
+ .gb-sheet-mobile-card dt{font-size:14px;color:#526c7a;margin-bottom:2px}
+ .gb-sheet-mobile-card dd{margin:0;white-space:pre-wrap;line-height:1.55;font-size:18px;min-width:0}
+ .gb-sheet-mobile-name dd{font-size:21px;font-weight:700;color:#173c51}
+ .gb-sheet-mobile-item dd{font-size:19px;font-weight:600;color:#173c51}
+ .gb-sheet-mobile-amounts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .gb-sheet-mobile-amounts dd{font-size:22px;font-weight:700}
+ .gb-sheet-mobile-total{grid-column:1/-1;padding:10px 12px;background:#edf8f1;border-radius:8px;color:#096745}
+ .gb-sheet-mobile-total dd{font-size:26px}
+ .gb-sheet-mobile-note{padding-top:8px;border-top:1px solid #e1eded}
+ .gb-sheet-mobile-card details{margin-top:12px;font-size:15px}
+ .gb-sheet-mobile-card summary{cursor:pointer;color:#075f68;padding:8px 0}
+ .gb-sheet-mobile-card details dd{font-size:16px}
+ .groupbuy .gb-sheet-pages{justify-content:center}
+ .groupbuy .gb-sheet-pages span{order:3;flex-basis:100%;text-align:center}
+ .groupbuy .gb-sheet-pages button{flex:1}
+}
