@@ -20,18 +20,22 @@ export default function Groupbuy(){
  const [adding,setAdding]=useState(false),[saving,setSaving]=useState(false),[createError,setCreateError]=useState("");
  const emptyDraft=()=>({name:"",item:"",qty:"1",price:"",note:"",tab:"arrived" as GbRow["tab"],requestId:crypto.randomUUID()});
  const [newOrder,setNewOrder]=useState(emptyDraft);
+ const [customerNames,setCustomerNames]=useState<string[]>([]),[selectedName,setSelectedName]=useState<string|null>(null),[listQ,setListQ]=useState(""),[listTruncated,setListTruncated]=useState(false);
  const [q,setQ]=useState(""),[rows,setRows]=useState<GbRow[]|null>(null),[loading,setLoading]=useState(false),[msg,setMsg]=useState(""),[err,setErr]=useState(""),
   [truncated,setTruncated]=useState(false),[showPicked,setShowPicked]=useState(false),[busy,setBusy]=useState<Record<string,boolean>>({}),[drafts,setDrafts]=useState<Record<string,string>>({}),[lastQ,setLastQ]=useState("");
- async function search(keyword=q){
+ async function search(keyword=q,customer?:string){
   const k=keyword.trim();if(!k){setErr("請輸入客戶名稱");return}
-  setLoading(true);setErr("");setMsg("");
+  setLoading(true);setErr("");setMsg("");setRows(null);setSelectedName(customer??null);
+  if(!customer){setCustomerNames([]);setListQ(k)}
   try{const r=await inventoryFetch("/api/groupbuy/search?q="+encodeURIComponent(k));
    if(!r.ok)throw new Error(await errorText(r,"查詢失敗，請稍後再試"));
-   const d=await r.json();setRows(d.rows);setTruncated(!!d.truncated);setDrafts({});setLastQ(k)}
+   const d=await r.json();const found:GbRow[]=customer?d.rows.filter((r:GbRow)=>r.name===customer):d.rows;
+   setRows(found);setTruncated(!!d.truncated);setDrafts({});setLastQ(k);
+   if(!customer){const names=groupByCustomer(found).map(g=>g.name);setCustomerNames(names);setListTruncated(!!d.truncated);setSelectedName(names.length===1?names[0]:null)}}
   catch(e){setErr(e instanceof Error?e.message:"查詢失敗")}finally{setLoading(false)}
  }
- const groups=useMemo(()=>groupByCustomer((rows??[]).filter(r=>showPicked||!r.checked)),[rows,showPicked]);
- const hiddenPicked=(rows??[]).filter(r=>r.checked).length;
+ const groups=useMemo(()=>groupByCustomer((rows??[]).filter(r=>r.name===selectedName&&(showPicked||!r.checked))),[rows,showPicked,selectedName]);
+ const hiddenPicked=(rows??[]).filter(r=>r.name===selectedName&&r.checked).length;
  function editNewOrder(change:Partial<typeof newOrder>){setNewOrder(d=>({...d,...change,requestId:crypto.randomUUID()}));setCreateError("")}
  async function create(){
   if(saving)return;
@@ -41,6 +45,7 @@ export default function Groupbuy(){
    if(!res.ok)throw new Error(await errorText(res,"新增未確認完成，請先查詢客戶確認"));
    const {row}: {row:GbRow}=await res.json();
    const keyword=row.name.replace(/^@/,"");setQ(keyword);setLastQ(keyword);setRows([row]);setTruncated(false);setDrafts({});
+   setCustomerNames([row.name]);setSelectedName(row.name);setListQ(keyword);setListTruncated(false);
    setMsg(`已新增並同步：${row.name}／${row.item}，小計 NT$${(Number(newOrder.qty)*Number(newOrder.price)).toLocaleString()}。可按「重新整理」查詢這位客戶的所有品項。`);
    setAdding(false);setNewOrder(emptyDraft());setSheetRevision(v=>v+1);
   }catch(e){setCreateError((e instanceof Error?e.message:"連線中斷，請先查詢客戶確認是否新增成功")+"；重試同一份表單不會重複新增。")}
@@ -55,7 +60,7 @@ export default function Groupbuy(){
    else{
     setErr(d?.error||"儲存失敗，請稍後再試");
     if(res.status===409&&d?.code==="CONFLICT"&&d.row){setRows(rs=>(rs??[]).map(x=>rowKey(x)===k?d.row:x));setDrafts(x=>{const c={...x};delete c[k];return c})} // 換成試算表目前的內容，捨棄未儲存的草稿
-    else if(res.status===409&&lastQ)await search(lastQ); // 列已移動：重新查詢
+    else if(res.status===409&&lastQ)await search(lastQ,selectedName??undefined); // 列已移動：重新查詢這位客戶
    }
   }catch{setErr("連線失敗，請稍後再試（這次沒有寫入）")}finally{setBusy(b=>{const c={...b};delete c[k];return c})}
  }
@@ -86,13 +91,19 @@ export default function Groupbuy(){
   <form className="admin-filter" onSubmit={e=>{e.preventDefault();search()}}>
    <input aria-label="客戶名稱" placeholder="輸入客戶名稱（可只輸入一部分）" value={q} onChange={e=>setQ(e.target.value)} autoCapitalize="none"/>
    <button disabled={loading}>{loading?"查詢中…":"查詢"}</button>
-   {rows&&<button type="button" disabled={loading} onClick={()=>search(lastQ)}>重新整理</button>}
+   {(rows||customerNames.length>0)&&<button type="button" disabled={loading} onClick={()=>search(lastQ,selectedName??undefined)}>重新整理</button>}
    <label className="gb-toggle"><input type="checkbox" checked={showPicked} onChange={e=>setShowPicked(e.target.checked)}/>顯示已取貨{hiddenPicked&&!showPicked?`（${hiddenPicked}）`:""}</label>
   </form>
   {err&&<p role="alert" className="admin-error">{err}</p>}
   {msg&&<p className="admin-msg" role="status">{msg}</p>}
   {truncated&&<p className="admin-msg warn">符合的資料太多，只顯示前一部分，請輸入更完整的名稱。</p>}
-  {rows&&!groups.length&&<p>{rows.length?"這位客戶沒有待取貨品項。可勾選上方「顯示已取貨」查看已取貨的紀錄。":"查無符合的客戶。"}</p>}
+  {customerNames.length>1&&!selectedName&&<section className="admin-card gb-customer-picker" aria-label="符合的客戶姓名">
+   <h2>找到 {customerNames.length} 位客人</h2><p className="admin-hint">請先點選姓名，再查看這位客人的團購細項。</p>
+   <ul>{customerNames.map(name=><li key={name}><button type="button" disabled={loading} onClick={()=>search(name.replace(/^@/,""),name)}><strong>{name}</strong><span>查看團購 →</span></button></li>)}</ul>
+  </section>}
+  {selectedName&&customerNames.length>1&&<div className="gb-selected-customer"><button type="button" disabled={loading||Object.values(busy).some(Boolean)} onClick={()=>{setSelectedName(null);setLastQ(listQ);setTruncated(listTruncated);setErr("");setMsg("")}}>← 返回姓名清單</button><span>{selectedName}</span></div>}
+  {rows&&!groups.length&&selectedName&&<p>{rows.length?"這位客戶沒有待取貨品項。可勾選上方「顯示已取貨」查看已取貨的紀錄。":"這位客戶目前沒有符合的團購品項。"}</p>}
+  {rows&&!customerNames.length&&!selectedName&&<p>查無符合的客戶。</p>}
   <div className="admin-list">{groups.map(g=>{
    const due=g.items.filter(r=>r.tab==="arrived"&&!r.checked).reduce((s,r)=>s+money(r.subtotal||r.price),0);
    return <section key={g.name} className="admin-card gb-customer">

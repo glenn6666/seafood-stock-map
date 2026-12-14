@@ -101,6 +101,12 @@
 .groupbuy .gb-sheet thead tr>[data-sheet-column="M"]{top:0;z-index:5;background:#e4f2ea}
 
 .gb-sheet-mobile{display:none}
+.gb-customer-picker ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.groupbuy .gb-customer-picker li button{width:100%;display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;padding:14px;background:#fff;min-width:0}
+.gb-customer-picker strong{font-size:20px;overflow-wrap:anywhere;min-width:0}
+.gb-customer-picker li span{flex-shrink:0;font-size:15px;color:#526c7a}
+.gb-selected-customer{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0;overflow-wrap:anywhere}
+@media(max-width:480px){.groupbuy .gb-customer-picker li button{align-items:flex-start;flex-direction:column;gap:4px}}
 @media(max-width:640px){
  .groupbuy .gb-sheet-scroll>table{display:none}
  .groupbuy .gb-sheet-scroll{height:65dvh;min-height:340px;max-height:700px;border:0;background:transparent;overflow-x:hidden}
