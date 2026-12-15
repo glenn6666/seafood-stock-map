@@ -43,7 +43,9 @@ ok(calls.filter(c=>c[0]==="update").pop()[1].expect.note==="未到貨","備註�
 conflictNext=true;await inp.fill("我的備註");await inp.press("Enter");await pg.waitForSelector(".admin-error:has-text('別人改過')");
 ok(await inp.inputValue()==="別人改的","衝突時畫面換成試算表目前的備註");
 await pg.screenshot({path:S+"02-after.png",fullPage:true});
-await pg.check("text=顯示已取貨");await pg.locator(".gb-item:has-text('假魚') .gb-check input").click();await pg.waitForSelector(".admin-msg:has-text('已取消取貨')");
-ok(confirms===1,"取消已取貨會先跳出確認");
+await pg.check("text=顯示已取貨");await pg.locator(".gb-item:has-text('假魚') .gb-check input").click();await pg.waitForSelector(".gb-pickup-confirm");
+await pg.getByRole("button",{name:"保留已取貨",exact:true}).click();ok(await pg.locator(".gb-item:has-text('假魚') .gb-check input").isChecked(),"保留已取貨不會改變狀態");
+await pg.locator(".gb-item:has-text('假魚')").getByRole("button",{name:"改回未取貨",exact:true}).click();await pg.getByRole("button",{name:"確認改回未取貨",exact:true}).click();await pg.waitForSelector(".admin-msg:has-text('已改回未取貨')");
+ok(confirms===0,"取消取貨使用頁面內確認，不彈出瀏覽器對話框");
 ok(errs.length===0,"沒有頁面錯誤"+(errs.length?"："+errs.join("|"):""));
 console.log(out.join("\n"));await b.close();process.exit(out.some(x=>x.startsWith("❌"))?1:0);

@@ -17,6 +17,7 @@ async function parse(r:Response){let d:any=null;try{d=await r.json()}catch{}retu
 
 export default function Groupbuy(){
  const [sheetRevision,setSheetRevision]=useState(0);
+ const [cancelPickupKey,setCancelPickupKey]=useState<string|null>(null);
  const [adding,setAdding]=useState(false),[saving,setSaving]=useState(false),[createError,setCreateError]=useState("");
  const emptyDraft=()=>({name:"",item:"",qty:"1",price:"",note:"",tab:"arrived" as GbRow["tab"],requestId:crypto.randomUUID()});
  const [newOrder,setNewOrder]=useState(emptyDraft);
@@ -25,7 +26,7 @@ export default function Groupbuy(){
   [truncated,setTruncated]=useState(false),[showPicked,setShowPicked]=useState(false),[busy,setBusy]=useState<Record<string,boolean>>({}),[drafts,setDrafts]=useState<Record<string,string>>({}),[lastQ,setLastQ]=useState("");
  async function search(keyword=q,customer?:string){
   const k=keyword.trim();if(!k){setErr("請輸入客戶名稱");return}
-  setLoading(true);setErr("");setMsg("");setRows(null);setSelectedName(customer??null);
+  setLoading(true);setErr("");setMsg("");setRows(null);setSelectedName(customer??null);setCancelPickupKey(null);
   if(!customer){setCustomerNames([]);setListQ(k)}
   try{const r=await inventoryFetch("/api/groupbuy/search?q="+encodeURIComponent(k));
    if(!r.ok)throw new Error(await errorText(r,"查詢失敗，請稍後再試"));
@@ -56,7 +57,7 @@ export default function Groupbuy(){
   try{
    const res=await inventoryFetch("/api/groupbuy/update",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tab:r.tab,row:r.row,fp:r.fp,set,expect:{checked:r.checked,note:r.note}})});
    const d=await parse(res);
-   if(res.ok){const n:GbRow=d.row;setRows(rs=>(rs??[]).map(x=>rowKey(x)===k?n:x));setDrafts(x=>{const c={...x};delete c[k];return c});setSheetRevision(v=>v+1);setMsg(set.checked!==undefined?(set.checked?`已勾選取貨：${r.item}`:`已取消取貨：${r.item}`):`已更新備註：${r.item}`)}
+   if(res.ok){const n:GbRow=d.row;setRows(rs=>(rs??[]).map(x=>rowKey(x)===k?n:x));setDrafts(x=>{const c={...x};delete c[k];return c});if(set.checked===false)setCancelPickupKey(null);setSheetRevision(v=>v+1);setMsg(set.checked!==undefined?(set.checked?`已勾選取貨：${r.item}`:`已改回未取貨，並清除取貨時間：${r.item}`):`已更新備註：${r.item}`)}
    else{
     setErr(d?.error||"儲存失敗，請稍後再試");
     if(res.status===409&&d?.code==="CONFLICT"&&d.row){setRows(rs=>(rs??[]).map(x=>rowKey(x)===k?d.row:x));setDrafts(x=>{const c={...x};delete c[k];return c})} // 換成試算表目前的內容，捨棄未儲存的草稿
@@ -65,7 +66,7 @@ export default function Groupbuy(){
   }catch{setErr("連線失敗，請稍後再試（這次沒有寫入）")}finally{setBusy(b=>{const c={...b};delete c[k];return c})}
  }
  function toggle(r:GbRow){
-  if(r.checked&&!window.confirm(`確定要取消「${r.name}」的「${r.item}」已取貨嗎？`))return;
+  if(r.checked){setCancelPickupKey(rowKey(r));return;}
   update(r,{checked:!r.checked});
  }
  return <main className="admin-page groupbuy">
@@ -93,6 +94,7 @@ export default function Groupbuy(){
    <button disabled={loading}>{loading?"查詢中…":"查詢"}</button>
    {(rows||customerNames.length>0)&&<button type="button" disabled={loading} onClick={()=>search(lastQ,selectedName??undefined)}>重新整理</button>}
    <label className="gb-toggle"><input type="checkbox" checked={showPicked} onChange={e=>setShowPicked(e.target.checked)}/>顯示已取貨{hiddenPicked&&!showPicked?`（${hiddenPicked}）`:""}</label>
+   {hiddenPicked>0&&!showPicked&&<small className="gb-pickup-help">誤勾取貨？勾選「顯示已取貨」，再按該品項的「改回未取貨」。</small>}
   </form>
   {err&&<p role="alert" className="admin-error">{err}</p>}
   {msg&&<p className="admin-msg" role="status">{msg}</p>}
@@ -120,6 +122,12 @@ export default function Groupbuy(){
       <div className="gb-body">
        <div className="gb-title"><strong>{r.item}</strong><span className={"tag"+(r.tab==="notArrived"?" warn":"")}>{TAB_LABEL[r.tab]}</span>{r.checked&&<span className="tag">已取貨{r.pickedAt?` ${r.pickedAt}`:""}</span>}</div>
        <div className="gb-meta"><span>數量 <strong>{r.qty||"-"}</strong></span><span>單價 <strong>{r.price||"-"}</strong></span><span className="gb-subtotal">小計 <strong>{r.subtotal||"-"}</strong></span></div>
+       {r.checked&&<div className="gb-pickup-adjust">
+        {cancelPickupKey===k?<div className="gb-pickup-confirm" role="group" aria-label={`確認調整 ${r.item} 取貨狀態`}>
+         <p>將「{r.name}」的「{r.item}」改回未取貨？原取貨時間會清除，紀錄會保留在團購查詢紀錄中。</p>
+         <div><button type="button" disabled={b} onClick={()=>update(r,{checked:false})}>{b?"正在調整…":"確認改回未取貨"}</button><button type="button" disabled={b} onClick={()=>setCancelPickupKey(null)}>保留已取貨</button></div>
+        </div>:<button type="button" disabled={b||!r.canTick} onClick={()=>setCancelPickupKey(k)}>改回未取貨</button>}
+       </div>}
        <div className="gb-note">
         <input aria-label="備註" placeholder="備註" maxLength={200} value={draft} disabled={b} onChange={e=>setDrafts(d=>({...d,[k]:e.target.value}))} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing&&dirty){e.preventDefault();update(r,{note:draft})}}}/>
         <button disabled={b||!dirty} onClick={()=>update(r,{note:draft})}>{b?"儲存中…":"儲存備註"}</button>
