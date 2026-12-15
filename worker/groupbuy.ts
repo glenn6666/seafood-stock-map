@@ -24,7 +24,8 @@ async function callScript(env:GroupbuyEnv,payload:Record<string,unknown>,doFetch
  const code=String(d.code??"");
  // 腳本回報的錯誤：衝突／列移動 → 409，輸入問題 → 400，其餘 → 502
  if(code==="CONFLICT"||code==="ROW_MOVED")throw new HttpError(409,String(d.error??"資料已變動，請重新查詢"),{code,row:d.row});
- if(code==="BAD_QUERY"||code==="BAD_NOTE"||code==="BAD_ROW"||code==="BAD_TAB"||code==="BAD_CREATE"||code==="NOTHING"||code==="NO_CHECKBOX")throw new HttpError(400,String(d.error??"輸入不正確"),{code,row:d.row});
+ if(code==="BAD_QUERY"||code==="BAD_NOTE"||code==="BAD_ROW"||code==="BAD_TAB"||code==="BAD_CREATE"||code==="BAD_CHECKOUT"||code==="NOTHING"||code==="NO_CHECKBOX")throw new HttpError(400,String(d.error??"輸入不正確"),{code,row:d.row});
+ if(code==="REVIEW_CHECKOUT")throw new HttpError(409,String(d.error??"請先核對這次結算的取貨紀錄"),{code});
  if(code==="BUSY")throw new HttpError(503,String(d.error??"試算表忙碌中，請稍後再試"));
  if(code==="FORBIDDEN"||code==="NOT_CONFIGURED")throw new HttpError(503,"團購試算表的密鑰設定不一致，請店主重新設定");
  if(code==="BAD_ACTION"&&payload.action==="create")throw new HttpError(503,"團購同步腳本尚未更新，請店主先發布新版，再新增訂單");
@@ -42,6 +43,19 @@ function cleanRow(r:any){
 
 export async function groupbuyRoute(request:Request,env:GroupbuyEnv,url:URL,actor:Actor,readJson:(r:Request)=>Promise<any>,doFetch?:Fetcher):Promise<unknown>{
  const p=url.pathname,m=request.method;
+ if(p==="/api/groupbuy/checkout"&&m==="POST"){
+  const b=await readJson(request);
+  if(typeof b?.requestId!=="string"||! /^[a-f0-9-]{36}$/i.test(b.requestId)||!Array.isArray(b.items)||!b.items.length||b.items.length>30||!Number.isSafeInteger(b.total))throw new HttpError(400,"結算資料不正確（每次最多 30 項）");
+  const seen=new Set<number>();
+  const items=b.items.map((i:any)=>{
+   if(!Number.isInteger(i?.row)||i.row<2||i.row>1000000||seen.has(i.row)||!Number.isInteger(i.qty)||i.qty<1||i.qty>9999)throw new HttpError(400,"取貨品項或數量不正確");
+   seen.add(i.row);const fp=text(i.fp,MAX_KEY,"列識別");if(!fp)throw new HttpError(400,"缺少列識別");
+   return {row:i.row,fp,qty:i.qty,note:text(i.note,MAX_NOTE+5,"原備註"),subtotal:text(i.subtotal,20,"小計")};
+  });
+  const who=actor.kind==="user"?`${actor.username}（${actor.role==="admin"?"管理員":"店員"}）`:"管理密碼";
+  const d=await callScript(env,{action:"checkout",requestId:b.requestId,items,total:b.total,actor:who},doFetch);
+  return {receipt:{id:b.requestId,name:String(d.receipt?.name??"").slice(0,120),total:Number(d.receipt?.total),count:Number(d.receipt?.count),pickedAt:String(d.receipt?.pickedAt??"").slice(0,40)}};
+ }
  if(p==="/api/groupbuy/sheet"&&m==="GET"){
   const tab=url.searchParams.get("tab")??"arrived",page=Number(url.searchParams.get("page")??"0");
   if((!TABS.has(tab)&&tab!=="picked")||!Number.isInteger(page)||page<0||page>10000)throw new HttpError(400,"分頁不正確");

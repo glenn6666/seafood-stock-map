@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import {randomUUID} from "node:crypto";
+import {randomUUID,createHash} from "node:crypto";
 
 // ---------- 假試算表 ----------
 class FakeSheet{
@@ -14,6 +14,7 @@ class FakeSheet{
  getLastRow(){return this.data.length}
  getMaxColumns(){return 16}
  insertRowsBefore(r,n){this.data.splice(r-1,0,...Array.from({length:n},()=>[]));for(const m of this.metadata??[])if(m.row>=r)m.row+=n}
+ insertRowsAfter(r,n){this.insertRowsBefore(r+1,n)}
  createDeveloperMetadataFinder(){let key,value;return {withKey(k){key=k;return this},withValue(v){value=v;return this},find:()=> (this.metadata??[]).filter(m=>m.key===key&&(value===undefined||m.value===value)).map(m=>({getValue:()=>m.value,getLocation:()=>({getRow:()=>({getRow:()=>m.row})})}))}}
  getRange(r,c,nr=1,nc=1){const s=this;
   const cell=(i,j)=>{const row=s.data[r-1+i]??[];const v=row[c-1+j];return typeof v==="string"&&/^=E\d+\*F/.test(v)?Number(row[4])*Number(row[5]):v};
@@ -24,7 +25,7 @@ class FakeSheet{
    setValue:v=>{(s.data[r-1]??=[])[c-1]=v;s.writes.push([r,c,v])},
    setValues:vs=>{for(let i=0;i<nr;i++)for(let j=0;j<nc;j++){(s.data[r-1+i]??=[])[c-1+j]=vs[i][j];s.writes.push([r+i,c+j,vs[i][j]])}},
    setRichTextValue:v=>{(s.data[r-1]??=[])[c-1]=v.text;s.writes.push([r,c,v.text])},
-   setNumberFormat(){return this},copyTo(){},clearDataValidations(){},insertCheckboxes(){s.data[r-1][c-1]=false},
+   setNumberFormat(){return this},copyTo(){},clearDataValidations(){},insertCheckboxes(){s.data[r-1][c-1]=false;return this},
    addDeveloperMetadata:(key,value)=>{(s.metadata??=[]).push({row:r,key,value})},
    getDeveloperMetadata:()=> (s.metadata??[]).filter(m=>m.row===r).map(m=>({getKey:()=>m.key,getValue:()=>m.value})),
    clearContent:()=>{(s.data[r-1]??=[])[c-1]="";s.writes.push([r,c,""])},
@@ -42,11 +43,11 @@ function loadScript(sheets,props={SECRET:"s".repeat(20)}){
  const ctx={console,JSON,Number,String,Boolean,Array,Math,Date,Error,
   SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:id=>{assert.equal(id,"1pjTOojFm4-_rGpGGN9Nv31GCdYMPtSDQkfn8vbyBFLQ");return ss},flush(){},DataValidationCriteria:{CHECKBOX:"CHECKBOX"},CopyPasteType:{PASTE_FORMAT:"FORMAT"},newRichTextValue:()=>({setText(text){this.text=text;return this},build(){return this}})},
   ContentService:{MimeType:{JSON:"json"},createTextOutput:t=>({t,setMimeType(){return this}})},
-  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]??null,setProperty:(k,v)=>{props[k]=v}})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]??null,setProperty:(k,v)=>{props[k]=v},getProperties:()=>({...props}),deleteProperty:k=>delete props[k]})},
   Logger:{log:message=>logs.push(message)},
   CacheService:{getScriptCache:()=>({get:k=>cache.get(k)??null,put:(k,v)=>cache.set(k,v),remove:k=>cache.delete(k)})},
   LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
-  Utilities:{formatDate:()=>"2026/12/09 18:30",getUuid:randomUUID}};
+  Utilities:{formatDate:()=>"2026/12/09 18:30",getUuid:randomUUID,DigestAlgorithm:{SHA_256:"sha256"},computeDigest:(a,v)=>createHash(a).update(v).digest(),base64Encode:v=>Buffer.from(v).toString('base64')}};
  vm.createContext(ctx);vm.runInContext(readFileSync(new URL("../apps-script/groupbuy-sync.gs",import.meta.url),"utf8"),ctx);
  return {ss,cache,setup:()=>ctx.setupSecret(),logs,post:body=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({secret:props.SECRET,...body})}}).t),raw:b=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify(b)}}).t)};
 }
@@ -71,6 +72,32 @@ await t("大量命中批次讀取：保留新建列指紋、布林與 M 欄，�
 });
 
 // ---------- Apps Script ----------
+await t("部分取貨：拆出已取列、保留剩餘數量／金額與備註，重送不重複拆單",()=>{
+ const arrived=new FakeSheet(1505777704,[H,mk(false,"已付訂金","@甲","蝦",5,100)]);arrived.data[1][12]=500;
+ const f=loadScript([arrived,new FakeSheet(1460314999,[H],{checkbox:false})]);
+ const cur=f.post({action:"search",q:"甲"}).rows[0];
+ const b={action:"checkout",requestId:randomUUID(),items:[{row:cur.row,fp:cur.fp,qty:2,note:cur.note,subtotal:cur.subtotal}],total:200,actor:"店員"};
+ const result=f.post(b);assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.receipt.total,200);
+ assert.equal(arrived.data[1][0],false);assert.equal(arrived.data[1][4],3);assert.equal(arrived.data[1][12],300);
+ assert.equal(arrived.data[2][0],true);assert.equal(arrived.data[2][4],2);assert.equal(arrived.data[2][12],200);assert.equal(arrived.data[2][1],"已付訂金");assert.equal(arrived.data[2][15],"2026/12/09 18:30");
+ assert.equal(f.post(b).ok,true);assert.equal(arrived.data.length,3);
+ const undo=f.post({action:"update",tab:"arrived",row:3,fp:f.post({action:"search",q:"甲"}).rows[1].fp,expect:{checked:true},set:{checked:false}});assert.equal(undo.ok,true);assert.equal(arrived.data[2][15],"");
+});
+await t("結算：全取沿用 M 欄、負數儲值金保留；其中一筆異常整批不寫入",()=>{
+ const make=()=>{const s=new FakeSheet(1505777704,[H,mk(false,"","@甲","蝦",2,100),mk(false,"","@甲","儲值金",1,-50)]);s.data[1][12]=200;return {s,...loadScript([s,new FakeSheet(1460314999,[H],{checkbox:false})])}};
+ const f=make(),rows=f.post({action:"search",q:"甲"}).rows;
+ const b={action:"checkout",requestId:randomUUID(),items:rows.map(r=>({row:r.row,fp:r.fp,qty:Number(r.qty),note:r.note,subtotal:r.subtotal})),total:150};
+ const bad={...b,items:b.items.map((r,i)=>({...r,qty:i?2:r.qty}))};assert.equal(f.post(bad).ok,false);assert.equal(f.s.writes.length,0);
+ const result=f.post(b);assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.receipt.total,150);assert.equal(f.s.data[1][0],true);assert.equal(f.s.data[2][0],true);assert.equal(f.s.data.length,3);
+});
+await t("結算：金額變動、重複列、超量、預購、已取貨及寫入中斷重送均拒絕",()=>{
+ const f=fixture(),r=f.post({action:"search",q:"測試甲"}).rows[0];
+ const b={action:"checkout",requestId:randomUUID(),items:[{row:r.row,fp:r.fp,qty:1,note:r.note,subtotal:r.subtotal}],total:95};
+ for(const change of [{total:96},{items:[{...b.items[0],qty:2}]},{items:[...b.items,...b.items]},{items:[{...b.items[0],subtotal:"96"}]}])assert.equal(f.post({...b,...change}).ok,false);
+ assert.equal(f.arrived.writes.length,0);
+ const write=f.arrived.getRange.bind(f.arrived);f.arrived.getRange=(...args)=>{const rg=write(...args);if(args[1]===1)rg.setValue=()=>{throw Error("interrupted")};return rg};
+ assert.equal(f.post(b).ok,false);assert.equal(f.post(b).code,"REVIEW_CHECKOUT");assert.equal(f.arrived.writes.length,0);
+});
 await t("初次建立密鑰不洩漏到記錄，重跑保留既有密鑰",()=>{
  const props={},f=loadScript([],props);f.setup();assert.match(props.SECRET,/^[0-9a-f]{64}$/);const first=props.SECRET;
  assert.equal(f.logs.some(line=>line.includes(first)),false);f.setup();assert.equal(props.SECRET,first);assert.match(f.logs.at(-1),/保留原值/);
@@ -207,6 +234,14 @@ await t("update：腳本回 CONFLICT／ROW_MOVED → 409（含最新列）；其
  r=await call("POST","/api/groupbuy/update",b,env,async()=>new Response("<html>login</html>"));assert.equal(r.err.status,502);
  r=await call("POST","/api/groupbuy/update",b,env,async()=>{throw new Error("net")});assert.equal(r.err.status,504)});
 
+await t("checkout：員工批次取貨只轉送允許欄位，非法數量、重複列與總額拒絕",async()=>{
+ const b={requestId:randomUUID(),items:[{row:2,fp:"@甲\u001f蝦\u001f5\u001f100",qty:2,note:"",subtotal:"500",extra:"private"}],total:200};
+ let payload;const r=await call("POST","/api/groupbuy/checkout",b,env,async(u,i)=>{payload=JSON.parse(i.body);return new Response(JSON.stringify({ok:true,receipt:{name:"@甲",total:200,count:1,pickedAt:"2026/12/15 18:00"}}))});
+ assert.equal(r.err,undefined);assert.equal(payload.action,"checkout");assert.equal(payload.actor,"clerk（店員）");assert.equal(payload.items[0].extra,undefined);assert.equal(r.out.receipt.total,200);
+ for(const patch of [{total:1.5},{items:[]},{items:[...b.items,...b.items]},{items:[{...b.items[0],qty:0}]},{requestId:"bad"}]){
+  const bad=await call("POST","/api/groupbuy/checkout",{...b,...patch});assert.equal(bad.err.status,400);assert.equal(bad.calls.length,0);
+ }
+});
 for(const [m,n] of results)console.log(m,n);
 if(results.some(r=>r[0]==="❌"))process.exit(1);
 console.log(`\n${results.length} 項全部通過`);

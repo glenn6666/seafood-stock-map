@@ -27,7 +27,7 @@ var GB = {
 };
 
 function doGet() {
-  return gbJson_({ ok: true, service: 'groupbuy-sync', version: '2026-12-15-batch' });
+  return gbJson_({ ok: true, service: 'groupbuy-sync', version: '2026-12-15-checkout' });
 }
 
 function doPost(e) {
@@ -42,6 +42,7 @@ function doPost(e) {
     if (body.action === 'search') return gbJson_(gbSearch_(String(body.q || '')));
     if (body.action === 'update') return gbJson_(gbUpdate_(body));
     if (body.action === 'create') return gbJson_(gbCreate_(body));
+    if (body.action === 'checkout') return gbJson_(gbCheckout_(body));
     return gbJson_({ ok: false, code: 'BAD_ACTION', error: '不支援的動作' });
   } catch (err) {
     return gbJson_({ ok: false, code: 'ERROR', error: String(err && err.message || err) });
@@ -284,6 +285,80 @@ function gbCreate_(b) {
 }
 
 // ===== 修改 =====
+/** 一次確認本次取貨；部分數量拆成已取與剩餘兩筆。先核對全部，再開始寫入。
+ * journal 在寫入前落盤；不確定完成的請求禁止盲目重跑，避免重複拆單。
+ */
+function gbCheckout_(b) {
+  if (!/^[a-f0-9-]{36}$/i.test(String(b.requestId || '')) || !Array.isArray(b.items) || !b.items.length || b.items.length > 30)
+    return { ok: false, code: 'BAD_CHECKOUT', error: '每次請選擇 1～30 筆取貨品項' };
+  var signature = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify({ items: b.items, total: b.total }))), props = PropertiesService.getScriptProperties(), key = 'GB_CHECKOUT_' + b.requestId;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { ok: false, code: 'BUSY', error: '試算表忙碌中，請稍後再試' };
+  try {
+    var old = JSON.parse(props.getProperty(key) || 'null');
+    if (old) {
+      if (old.signature !== signature) return { ok: false, code: 'BAD_CHECKOUT', error: '這次結算內容已變動，請重新查詢核對' };
+      if (old.done) return { ok: true, receipt: old.receipt };
+      return { ok: false, code: 'REVIEW_CHECKOUT', error: '這次結算曾中斷，請先查詢已取貨及剩餘數量、核對試算表，勿重複結算。識別：' + b.requestId };
+    }
+    var sheet = gbSheet_('arrived'), plan = [], seen = {}, customer = '', total = 0;
+    for (var i = 0; i < b.items.length; i++) {
+      var item = b.items[i];
+      if (!Number.isInteger(item.row) || item.row < 2 || item.row > sheet.getMaxRows() || typeof item.fp !== 'string' || !Number.isInteger(item.qty) || item.qty < 1)
+        return { ok: false, code: 'BAD_CHECKOUT', error: '取貨數量或列識別不正確，請重新查詢' };
+      var cur = gbReadRow_(sheet, 'arrived', item.row);
+      if (cur.fp !== item.fp) {
+        var matches = gbReadRows_(sheet, 'arrived', gbFindRows_(sheet, item.fp.split('\u001f')[0], true)).filter(function (r) { return r.fp === item.fp; });
+        if (matches.length !== 1) return { ok: false, code: 'ROW_MOVED', error: '品項位置或內容已變動，請重新查詢後結算' };
+        cur = matches[0];
+      }
+      if (seen[cur.row] || cur.checked || !cur.canTick || cur.note !== item.note || cur.subtotal !== item.subtotal || (customer && customer !== cur.name))
+        return { ok: false, code: 'BAD_CHECKOUT', error: '取貨狀態、備註或金額已變動，請重新查詢核對後結算' };
+      seen[cur.row] = true; customer = cur.name;
+      var qty = Number(cur.qty.replace(/[$,\s]/g, '')), price = Number(cur.price.replace(/[$,\s]/g, '')), subtotal = Number(cur.subtotal.replace(/[$,\s]/g, ''));
+      if (!cur.subtotal || !Number.isInteger(qty) || qty < 1 || item.qty > qty || !Number.isFinite(subtotal) || !Number.isFinite(price))
+        return { ok: false, code: 'BAD_CHECKOUT', error: cur.item + ' 的數量或 M 欄小計異常，請先核對試算表' };
+      if (item.qty < qty && (price < 0 || subtotal !== qty * price))
+        return { ok: false, code: 'BAD_CHECKOUT', error: cur.item + ' 含特殊金額，請整筆取貨或先核對試算表，不能直接按數量拆分' };
+      var amount = item.qty === qty ? subtotal : item.qty * price;
+      plan.push({ cur: cur, qty: item.qty, available: qty, price: price, amount: amount }); total += amount;
+    }
+    if (total !== b.total) return { ok: false, code: 'BAD_CHECKOUT', error: '本次金額與試算表不符，請重新查詢後確認' };
+    // 只保留最近 7 天已完成的防重送紀錄；未完成的紀錄持續保留供查核。
+    var all = props.getProperties(), now = Date.now();
+    Object.keys(all).forEach(function (k) { if (k.indexOf('GB_CHECKOUT_') === 0) { try { var j = JSON.parse(all[k]); if (j.done && now - j.at > 7 * 86400000) props.deleteProperty(k); } catch (_) {} } });
+    props.setProperty(key, JSON.stringify({ signature: signature, at: now, done: false }));
+    var time = Utilities.formatDate(new Date(), GB.TZ, 'yyyy/MM/dd HH:mm');
+    // 從下往上插入，尚未處理的原列號不受影響。
+    plan.sort(function (a, b) { return b.cur.row - a.cur.row; });
+    plan.forEach(function (p) {
+      var row = p.cur.row;
+      if (p.qty < p.available) {
+        sheet.insertRowsAfter(row, 1);
+        var rg = sheet.getRange(row + 1, 1, 1, GB.LAST_COL);
+        sheet.getRange(row, 1, 1, GB.LAST_COL).copyTo(rg, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+        rg.clearDataValidations();
+        var values = Array(GB.LAST_COL).fill(''); values[0] = true; values[4] = p.qty; values[5] = p.price; values[12] = p.amount;
+        rg.setValues([values]);
+        [[2,p.cur.note],[3,p.cur.name],[4,p.cur.item],[14,p.cur.photo],[16,time]].forEach(function (v) {
+          sheet.getRange(row + 1, v[0]).setRichTextValue(SpreadsheetApp.newRichTextValue().setText(v[1]).build());
+        });
+        sheet.getRange(row + 1, 1).insertCheckboxes().setValue(true);
+        sheet.getRange(row + 1, 1, 1, sheet.getMaxColumns()).addDeveloperMetadata('GB_CREATE_ID', Utilities.getUuid());
+        sheet.getRange(row, 5).setValue(p.available - p.qty);
+        sheet.getRange(row, 13).setValue((p.available - p.qty) * p.price);
+      } else {
+        sheet.getRange(row, 1).setValue(true); sheet.getRange(row, 16).setValue(time);
+      }
+      gbLog_(b.actor, 'arrived', p.cur, {checked: false, note: p.cur.note}, {checked: true, note: '本次取 ' + p.qty + '／原數量 ' + p.available + '；金額 $' + p.amount + '；結算 ' + b.requestId});
+    });
+    SpreadsheetApp.flush();
+    var receipt = { id: b.requestId, name: customer, total: total, count: plan.length, pickedAt: time };
+    props.setProperty(key, JSON.stringify({ signature: signature, at: now, done: true, receipt: receipt }));
+    return { ok: true, receipt: receipt };
+  } finally { lock.releaseLock(); }
+}
+
 /**
  * body: { tab, row, fp, expect:{checked,note}, set:{checked?,note?}, actor }
  * 先在原列號驗指紋；不符時只在「整欄姓名相同且指紋完全相同、且唯一」的情況下改用新列號，否則拒絕。
