@@ -40,6 +40,14 @@ function cleanEntry(b:any,fallbackRecorder:string):Entry{
  return {date,rawDate:str(b.rawDate,20)||date.replace(/-/g,""),kind,category,item:str(b.item,80),note:str(b.note,2000),qty,unitPrice,tax,amount,signed,staff:str(b.staff,40),party:str(b.party,80),recorder:str(b.recorder,40)||fallbackRecorder,company:str(b.company,80),contact:str(b.contact,80),taxId:str(b.taxId,20),payMethod:str(b.payMethod,20),bank:str(b.bank,40),postedDate:DATE.test(pd)?pd:"",cashNote:str(b.cashNote,300)};
 }
 const ENTRY_SQL="INSERT INTO ledger_entries (id,entry_date,raw_date,kind,category,item,note,qty,unit_price,tax,amount,signed,staff,party,recorder,company,contact,tax_id,pay_method,bank,posted_date,cash_note,source,web_key,hash,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+// 冪等鍵 client_key（migration 0020）：同一個 clientKey 只會有一筆；沒帶 clientKey 的呼叫行為不變。
+const ENTRY_SQL_KEY=ENTRY_SQL.replace("web_key,hash,created_at","web_key,hash,client_key,created_at").replace(/\?\)$/,"?,?)")+" ON CONFLICT(client_key) WHERE client_key IS NOT NULL DO NOTHING";
+const AGENT_RECORDER="團購助理";
+function cleanKey(v:unknown):string|null{
+ if(v===undefined||v===null||v==="")return null;
+ if(typeof v!=="string")throw new HttpError(400,"clientKey 需為文字");
+ const k=v.trim();if(!k||[...k].length>100||/[\u0000-\u001f\u007f]/.test(k))throw new HttpError(400,"clientKey 需為 1～100 字元、不含控制字元");return k;
+}
 const entryBind=(id:string,e:Entry,source:string,webKey:string|null,hash:string)=>[id,e.date,e.rawDate,e.kind,e.category,e.item,e.note,e.qty,e.unitPrice,e.tax,e.amount,e.signed,e.staff,e.party,e.recorder,e.company,e.contact,e.taxId,e.payMethod,e.bank,e.postedDate,e.cashNote,source,webKey,hash,nowIso(),nowIso()];
 const outEntry=(r:any)=>({id:r.id,date:r.entry_date,rawDate:r.raw_date,kind:r.kind,category:r.category,item:r.item,note:r.note,qty:r.qty,unitPrice:r.unit_price,tax:r.tax,amount:r.amount,signed:r.signed,staff:r.staff,party:r.party,recorder:r.recorder,company:r.company,contact:r.contact,taxId:r.tax_id,payMethod:r.pay_method,bank:r.bank,postedDate:r.posted_date,cashNote:r.cash_note,source:r.source,updatedAt:r.updated_at});
 /** 轉回試算表「每日收支紀錄」28 欄（公式欄位留空由試算表計算） */
@@ -47,6 +55,25 @@ function sheetRow(e:any){const r=Array(LEDGER_COLS.length).fill("");
  r[1]=`${e.category} ${e.item}`;r[2]=e.date.replace(/-/g,"");r[4]=e.category;r[5]=e.item;r[6]=e.note;r[7]=String(e.qty);r[8]=String(e.unitPrice);r[9]=e.staff;r[11]=e.tax?String(e.tax):"";
  r[14]=e.party;r[15]=e.recorder;r[16]=e.company;r[17]=e.contact;r[18]=e.taxId;r[19]=e.payMethod;r[20]=e.bank;r[23]=e.postedDate?e.postedDate.replace(/-/g,"/"):"";r[24]=e.cashNote;return r}
 
+/** 手動新增一筆。帶 clientKey 時具冪等性：重送同一個 key 回傳原本那筆（duplicate:true）；原本那筆已刪除則 409。 */
+async function postEntry(env:Env,body:any,recorder:string,force=false){
+ const key=cleanKey(body.clientKey);
+ const e=cleanEntry(force?{...body,recorder}:body,recorder);
+ const out=(r:any,extra:Record<string,unknown>={})=>({entry:{...outEntry(r),clientKey:r.client_key??null},...extra});
+ if(!key){const id=crypto.randomUUID();await env.DB.prepare(ENTRY_SQL).bind(...entryBind(id,e,"manual",null,await hashOf(e))).run();return {entry:outEntry(await env.DB.prepare("SELECT * FROM ledger_entries WHERE id=?").bind(id).first())}}
+ const existing=async()=>env.DB.prepare("SELECT * FROM ledger_entries WHERE client_key=?").bind(key).first<any>();
+ const dup=(r:any)=>{if(r.deleted)throw new HttpError(409,"這個 clientKey 的紀錄已被刪除，請換一個新的 clientKey");return out(r,{duplicate:true})};
+ const old=await existing();if(old)return dup(old);
+ const id=crypto.randomUUID();const bind=entryBind(id,e,"manual",null,await hashOf(e));bind.splice(25,0,key);
+ const r=await env.DB.prepare(ENTRY_SQL_KEY).bind(...bind).run();
+ if(!r.meta.changes){const again=await existing();if(again)return dup(again);throw new HttpError(409,"新增失敗，請重試")}
+ return out(await env.DB.prepare("SELECT * FROM ledger_entries WHERE id=?").bind(id).first<any>(),{duplicate:false});
+}
+/** 記帳代理人（團購助理）專用：只能查詢與新增明細。recorder 由伺服器強制為「團購助理」；不受「只限負責人」限制（見 PR 說明）。 */
+export async function ledgerAgentEntries(request:Request,env:Env,url:URL):Promise<unknown>{
+ if(request.method==="GET")return listEntries(env,url);
+ return postEntry(env,await readBig(request),AGENT_RECORDER,true);
+}
 async function listEntries(env:Env,url:URL){
  const q=url.searchParams,from=q.get("from")??"",to=q.get("to")??"";
  if(!DATE.test(from)||!DATE.test(to)||from>to)throw new HttpError(400,"請選擇正確的日期區間");
@@ -183,7 +210,7 @@ export async function ledgerRoute(request:Request,env:Env,url:URL,actor:Actor|nu
   else await env.DB.prepare("DELETE FROM settings WHERE key='ledger_owner'").run();return {ok:true,locked:!!b.lock}}
  if(p==="/meta"&&m==="GET")return meta(env);
  if(p==="/entries"&&m==="GET")return listEntries(env,url);
- if(p==="/entries"&&m==="POST"){const e=cleanEntry(await readBig(request),who(a));const id=crypto.randomUUID();await env.DB.prepare(ENTRY_SQL).bind(...entryBind(id,e,"manual",null,await hashOf(e))).run();return {entry:outEntry(await env.DB.prepare("SELECT * FROM ledger_entries WHERE id=?").bind(id).first())}}
+ if(p==="/entries"&&m==="POST")return postEntry(env,await readBig(request),who(a));
  const em=p.match(/^\/entries\/([0-9a-f-]{36})(\/delete)?$/);
  if(em&&m==="PATCH"){const cur=await env.DB.prepare("SELECT * FROM ledger_entries WHERE id=? AND deleted=0").bind(em[1]).first<any>();if(!cur)throw new HttpError(404,"找不到這筆紀錄");
   const b=await readBig(request);const e=cleanEntry({...outEntry(cur),amount:undefined,signed:undefined,...b},cur.recorder);

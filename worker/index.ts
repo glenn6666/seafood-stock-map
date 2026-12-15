@@ -4,14 +4,14 @@ import {claimGameVoucher,gameVoucherStatus,gameVoucherAdmin} from './game-vouche
 import {isAllowedOrigin} from './allowed-origin';
 import {storagePhotos,photoSections,normalizePhotoId} from "../web/src/lib/storage-photos";
 import {catalogPrice} from "../web/src/lib/catalog";
-import {ledgerRoute} from "./ledger";
+import {ledgerRoute,ledgerAgentEntries} from "./ledger";
 import {groupbuyRoute,type GroupbuyEnv} from "./groupbuy";
 import {publicDineMenu,publicDinePhoto,createDineOrder,dineAdminRoute,uploadDinePhoto} from "./dine";
 import {isValidImageUrl} from "../web/src/lib/dine-menu";
 import {COUPON_SCOPE,COUPON_RULE,storeCouponSubtotal} from '../web/src/lib/coupon-policy';
 import {GAME_SECONDS,COUPON_SCORE_MIN,GAME_RULE_VERSION,gameScore,pointsPerCatch,endOfTaipeiDay,type GameTool} from '../web/src/lib/game-rules';
 
-export type Env={DB:D1Database;INVENTORY_TOKEN:string;ALLOWED_ORIGIN:string};
+export type Env={DB:D1Database;INVENTORY_TOKEN:string;ALLOWED_ORIGIN:string;LEDGER_AGENT_TOKEN?:string};
 type Role="admin"|"staff";
 export type Actor={kind:"user";id:string;role:Role;username:string}|{kind:"legacy";role:"admin"};
 
@@ -63,6 +63,12 @@ async function legacyEnabled(env:Env){
  return r?.value!=="0"; // 未設定＝啟用
 }
 async function userCount(env:Env){return (await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{n:number}>())?.n??0}
+/** 請求是否帶著記帳代理人憑證（固定時間比對；憑證至少 32 字元，否則視為未設定） */
+async function isLedgerAgent(request:Request,env:Env):Promise<boolean>{
+ const t=env.LEDGER_AGENT_TOKEN;if(!t||t.length<32)return false;
+ const h=request.headers.get("Authorization")??"";if(!h.startsWith("Bearer ")||h.length>1024)return false;
+ return sameSecret(h,"Bearer "+t);
+}
 async function authenticate(request:Request,env:Env):Promise<Actor|null>{
  const h=request.headers.get("Authorization")??"";
  if(!h.startsWith("Bearer ")||h.length>1024)return null;
@@ -508,6 +514,11 @@ async function route(request:Request,env:Env,url:URL):Promise<unknown>{
   return {token:await createSession(env,u.id,u.token_version),user:{username:u.username,role:u.role,displayName:u.display_name}};
  }
  if(p==="/api/auth/status"&&m==="GET")return {needsBootstrap:await userCount(env)===0};
+ // 記帳代理人專用憑證（選用，未設定 LEDGER_AGENT_TOKEN 就完全停用）：只能 GET／POST /api/ledger/entries，其他路徑一律拒絕
+ if(await isLedgerAgent(request,env)){
+  if(p==="/api/ledger/entries"&&(m==="GET"||m==="POST"))return ledgerAgentEntries(request,env,url);
+  throw new HttpError(403,"此憑證只能新增與查詢記帳明細");
+ }
  const actor=await authenticate(request,env);
  if(p.startsWith('/api/game-vouchers'))return gameVoucherAdmin(env,requireRole(actor,"admin","staff"),url,m,m==='POST'?await readJson(request):{});
  if(p==="/api/auth/bootstrap"&&m==="POST"){
