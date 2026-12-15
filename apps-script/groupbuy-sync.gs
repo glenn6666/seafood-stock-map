@@ -27,7 +27,7 @@ var GB = {
 };
 
 function doGet() {
-  return gbJson_({ ok: true, service: 'groupbuy-sync', version: '2026-12-10-create' });
+  return gbJson_({ ok: true, service: 'groupbuy-sync', version: '2026-12-15-batch' });
 }
 
 function doPost(e) {
@@ -88,12 +88,16 @@ function gbIsChecked_(v) { return v === true || String(v).toUpperCase() === 'TRU
 /** 讀指定列（1 起算）→ 物件。values 用於勾選（布林），display 用於其餘文字。 */
 function gbReadRow_(sheet, tab, rowNo) {
   var rg = sheet.getRange(rowNo, 1, 1, GB.LAST_COL);
-  var vals = rg.getValues()[0], disp = rg.getDisplayValues()[0], c = GB.COL, cfg = GB.TABS[tab];
+  var vals = rg.getValues()[0], disp = rg.getDisplayValues()[0], c = GB.COL;
   var dv = sheet.getRange(rowNo, c.CHECK).getDataValidation();
   var canTick = !!dv && dv.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX;
   var metadata = sheet.getRange(rowNo, 1, 1, sheet.getMaxColumns()).getDeveloperMetadata();
   var createdId = '';
   metadata.forEach(function (m) { if (m.getKey() === 'GB_CREATE_ID') createdId = m.getValue(); });
+  return gbRow_(tab, rowNo, vals, disp, canTick, createdId);
+}
+function gbRow_(tab, rowNo, vals, disp, canTick, createdId) {
+  var c = GB.COL, cfg = GB.TABS[tab];
   return {
     tab: tab, row: rowNo,
     fp: gbFp_(disp) + (createdId ? '\u001f' + createdId : ''),
@@ -108,6 +112,29 @@ function gbReadRow_(sheet, tab, rowNo) {
     photo: gbText_(disp[c.PHOTO - 1]),
     pickedAt: cfg.pickupCol ? gbText_(disp[cfg.pickupCol - 1]) : ''
   };
+}
+
+/** 相鄰命中列合併讀取；不快取取貨狀態，仍直接讀取試算表目前內容。 */
+function gbReadRows_(sheet, tab, numbers) {
+  if (!numbers.length) return [];
+  var ids = {};
+  sheet.createDeveloperMetadataFinder().withKey('GB_CREATE_ID').find().forEach(function (m) {
+    var row = m.getLocation().getRow();
+    if (row) ids[row.getRow()] = m.getValue();
+  });
+  var out = [], i = 0;
+  while (i < numbers.length) {
+    var first = numbers[i], end = i;
+    while (end + 1 < numbers.length && numbers[end + 1] - numbers[end] <= 64 && numbers[end + 1] - first < 512) end++;
+    var rg = sheet.getRange(first, 1, numbers[end] - first + 1, GB.LAST_COL);
+    var vals = rg.getValues(), disp = rg.getDisplayValues();
+    var validations = sheet.getRange(first, 1, numbers[end] - first + 1, 1).getDataValidations();
+    for (; i <= end; i++) {
+      var n = numbers[i], offset = n - first, dv = validations[offset][0];
+      out.push(gbRow_(tab, n, vals[offset], disp[offset], !!dv && dv.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CHECKBOX, ids[n] || ''));
+    }
+  }
+  return out;
 }
 
 /** 在姓名欄（C）找包含關鍵字的列號（不分大小寫）。exact=true 時要整格相符。 */
@@ -186,13 +213,17 @@ function gbSearch_(q) {
   var out = [], truncated = false;
   ['arrived', 'notArrived'].forEach(function (tab) {
     var sheet = gbSheet_(tab);
-    gbFindRows_(sheet, q, false).forEach(function (rowNo) {
+    var numbers = gbFindRows_(sheet, q, false);
+    // 公告／空白品項不占結果額度；每批最多讀 300 筆。
+    for (var start = 0; start < numbers.length && out.length < GB.MAX_ROWS; start += GB.MAX_ROWS) {
+     gbReadRows_(sheet, tab, numbers.slice(start, start + GB.MAX_ROWS)).forEach(function (r) {
       if (out.length >= GB.MAX_ROWS) { truncated = true; return; }
-      var r = gbReadRow_(sheet, tab, rowNo);
       if (!r.name || !r.item) return;           // 空白列、公告列略過
       if (r.note === '公告') return;
       out.push(r);
-    });
+     });
+    }
+    if (start < numbers.length) truncated = true;
   });
   return { ok: true, rows: out, truncated: truncated };
 }

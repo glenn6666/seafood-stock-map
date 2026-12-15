@@ -14,7 +14,7 @@ class FakeSheet{
  getLastRow(){return this.data.length}
  getMaxColumns(){return 16}
  insertRowsBefore(r,n){this.data.splice(r-1,0,...Array.from({length:n},()=>[]));for(const m of this.metadata??[])if(m.row>=r)m.row+=n}
- createDeveloperMetadataFinder(){let key,value;return {withKey(k){key=k;return this},withValue(v){value=v;return this},find:()=> (this.metadata??[]).filter(m=>m.key===key&&m.value===value).map(m=>({getLocation:()=>({getRow:()=>({getRow:()=>m.row})})}))}}
+ createDeveloperMetadataFinder(){let key,value;return {withKey(k){key=k;return this},withValue(v){value=v;return this},find:()=> (this.metadata??[]).filter(m=>m.key===key&&(value===undefined||m.value===value)).map(m=>({getValue:()=>m.value,getLocation:()=>({getRow:()=>({getRow:()=>m.row})})}))}}
  getRange(r,c,nr=1,nc=1){const s=this;
   const cell=(i,j)=>{const row=s.data[r-1+i]??[];const v=row[c-1+j];return typeof v==="string"&&/^=E\d+\*F/.test(v)?Number(row[4])*Number(row[5]):v};
   return {
@@ -29,6 +29,7 @@ class FakeSheet{
    getDeveloperMetadata:()=> (s.metadata??[]).filter(m=>m.row===r).map(m=>({getKey:()=>m.key,getValue:()=>m.value})),
    clearContent:()=>{(s.data[r-1]??=[])[c-1]="";s.writes.push([r,c,""])},
    getDataValidation:()=>s.checkbox&&c===1?{getCriteriaType:()=>"CHECKBOX"}:null,
+   getDataValidations:()=>Array.from({length:nr},()=>Array.from({length:nc},()=>s.checkbox&&c===1?{getCriteriaType:()=>"CHECKBOX"}:null)),
    createTextFinder:text=>{let exact=false,cs=true;const f={matchCase:v=>(cs=v,f),matchEntireCell:v=>(exact=v,f),
     findAll:()=>{const out=[];for(let i=0;i<nr;i++){const v=String(cell(i,0)??"");const a=cs?v:v.toLowerCase(),t=cs?text:text.toLowerCase();if(exact?a===t:a.includes(t))out.push({getRow:()=>r+i})}return out}};return f}
   }}
@@ -57,6 +58,17 @@ function fixture(){
  return {arrived,notArr,...loadScript([arrived,notArr])};
 }
 const results=[];async function t(n,fn){try{await fn();results.push(["✅",n])}catch(e){results.push(["❌",n+"："+e.stack])}}
+
+await t("大量命中批次讀取：保留新建列指紋、布林與 M 欄，避免逐列遠端讀取",()=>{
+ const arrived=new FakeSheet(1505777704,[H,...Array.from({length:82},(_,i)=>mk(i===0,"","@Pao","商品"+i,"2","$95"))]);
+ arrived.metadata=[{row:2,key:"GB_CREATE_ID",value:"new-order-id"}];
+ let reads=0;const getRange=arrived.getRange.bind(arrived);arrived.getRange=(...args)=>{reads++;return getRange(...args)};
+ const f=loadScript([arrived,new FakeSheet(1460314999,[H],{checkbox:false})]);
+ const d=f.post({action:"search",q:"pao"});assert.equal(d.ok,true);assert.equal(d.rows.length,82);
+ assert.equal(d.rows[0].checked,true);assert.equal(d.rows[0].canTick,true);assert.equal(d.rows[0].subtotal,"$95");
+ assert.equal(d.rows[0].fp.split("\u001f").at(-1),"new-order-id");assert.ok(reads<=4,`range reads: ${reads}`);
+ assert.equal(arrived.writes.length,0);
+});
 
 // ---------- Apps Script ----------
 await t("初次建立密鑰不洩漏到記錄，重跑保留既有密鑰",()=>{

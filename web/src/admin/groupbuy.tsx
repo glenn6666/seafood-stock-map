@@ -36,6 +36,10 @@ export default function Groupbuy(){
   catch(e){setErr(e instanceof Error?e.message:"查詢失敗")}finally{setLoading(false)}
  }
  const groups=useMemo(()=>groupByCustomer((rows??[]).filter(r=>r.name===selectedName&&(showPicked||!r.checked))),[rows,showPicked,selectedName]);
+ function selectCustomer(name:string){
+  if(listTruncated){void search(name.replace(/^@/,""),name);return}
+  setSelectedName(name);setLastQ(name.replace(/^@/,""));setCancelPickupKey(null);setDrafts({});setErr("");setMsg("");
+ }
  const hiddenPicked=(rows??[]).filter(r=>r.name===selectedName&&r.checked).length;
  function editNewOrder(change:Partial<typeof newOrder>){setNewOrder(d=>({...d,...change,requestId:crypto.randomUUID()}));setCreateError("")}
  async function create(){
@@ -101,7 +105,7 @@ export default function Groupbuy(){
   {truncated&&<p className="admin-msg warn">符合的資料太多，只顯示前一部分，請輸入更完整的名稱。</p>}
   {customerNames.length>1&&!selectedName&&<section className="admin-card gb-customer-picker" aria-label="符合的客戶姓名">
    <h2>找到 {customerNames.length} 位客人</h2><p className="admin-hint">請先點選姓名，再查看這位客人的團購細項。</p>
-   <ul>{customerNames.map(name=><li key={name}><button type="button" disabled={loading} onClick={()=>search(name.replace(/^@/,""),name)}><strong>{name}</strong><span>查看團購 →</span></button></li>)}</ul>
+   <ul>{customerNames.map(name=><li key={name}><button type="button" disabled={loading} onClick={()=>selectCustomer(name)}><strong>{name}</strong><span>查看團購 →</span></button></li>)}</ul>
   </section>}
   {selectedName&&customerNames.length>1&&<div className="gb-selected-customer"><button type="button" disabled={loading||Object.values(busy).some(Boolean)} onClick={()=>{setSelectedName(null);setLastQ(listQ);setTruncated(listTruncated);setErr("");setMsg("")}}>← 返回姓名清單</button><span>{selectedName}</span></div>}
   {rows&&!groups.length&&selectedName&&<p>{rows.length?"這位客戶沒有待取貨品項。可勾選上方「顯示已取貨」查看已取貨的紀錄。":"這位客戶目前沒有符合的團購品項。"}</p>}
