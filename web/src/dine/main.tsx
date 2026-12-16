@@ -1,4 +1,5 @@
 import {CatalogViewer} from '../catalog/catalog';
+import OrderQr from './OrderQr';
 import {createContext,useContext,useEffect,useMemo,useRef,useState} from "react";
 import {loadApiOrigin,errorText,newKey} from "../lib/api-config";
 import {DINE_CATEGORIES,DINE_STORE,MARKET_LABEL,formatPickup,pickupError,taipeiParts,type DineCategoryId} from "../lib/dine-menu";
@@ -120,6 +121,7 @@ export default function App(){
    {origin&&<CatalogViewer origin={origin}/>}
    <a className="shop-link" href={BASE+"order.html"}>海鮮購物（帶回家）→</a>
   </header>
+  {!token&&<OrderQr/>}
   {err&&<p className="err" role="alert" style={{padding:"12px 16px"}}>{err}</p>}
   {origin&&<OriginCtx.Provider value={origin}>{token?<Lookup origin={origin} token={token}/>:<Menu origin={origin}/>}</OriginCtx.Provider>}
   {!origin&&!err&&<p className="hint" style={{padding:"12px 16px"}}>載入中…</p>}

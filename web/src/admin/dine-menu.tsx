@@ -5,6 +5,7 @@ import {errorText} from "../lib/api-config";
 import {dineImageSrc} from "../lib/dine-photos";
 import type {Me} from "../main";
 import "./dine-menu.css";
+import OrderQr from '../dine/OrderQr';
 
 type Item={id:string;category:string;name:string;description:string;price:number|null;priceNote:string;unit:string;badges:string[];imageUrl:string;market:boolean;active:boolean;sort:number;deleted:boolean;updatedAt:string;updatedBy:string};
 type Cat={id:string;label:string};
@@ -70,6 +71,7 @@ export default function DineMenu(_props:{me:Me}){
  if(catalogOpen)return <CatalogEditor onClose={()=>setCatalogOpen(false)}/>;
  return <main className="admin-page dm">
   <h1>餐點菜單</h1><button className="primary" onClick={()=>setCatalogOpen(true)}>完整菜單照片／版面編輯</button>
+  <OrderQr/>
   <p className="admin-hint">這裡改的內容會直接出現在「線上點餐」頁（不用重新發布）。店員和管理員都可以修改；每次修改都會留下紀錄。</p>
   <div className="dm-top">
    <button className="primary dm-add" onClick={()=>setEditing("new")}>＋ 新增餐點</button>
