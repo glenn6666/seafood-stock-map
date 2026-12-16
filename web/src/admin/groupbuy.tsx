@@ -2,6 +2,7 @@ import {useMemo,useState} from "react";
 import {inventoryFetch} from "../lib/pages-api";
 import {errorText} from "../lib/api-config";
 import {GroupbuySheet,GroupbuyProductInput} from "./groupbuy-sheet";
+import GroupbuyArrival from "./groupbuy-arrival";
 import "./groupbuy.css";
 /** 團購資料由 Worker 驗證登入後查詢、新增及更新，並同步 Google 試算表。 */
 export type GbRow={tab:"arrived"|"notArrived";row:number;fp:string;checked:boolean;canTick:boolean;note:string;name:string;item:string;qty:string;price:string;subtotal:string;photo:string;pickedAt:string};
@@ -99,9 +100,10 @@ export default function Groupbuy(){
   <h1>團購查詢</h1>
   <p className="admin-hint"><a href={import.meta.env.BASE_URL+"groupbuy-privacy.html"} target="_blank" rel="noopener noreferrer">團購同步資料使用與隱私說明</a></p>
   <p className="admin-hint">查客戶的團購品項，幫客人勾選「已取貨」或修改備註。所有變更會直接同步到團購 Google 試算表（「團購登記表」＝已到貨、「結單未到貨」＝未到貨）。備註含「釋出」或「多」的未取貨品項，會出現在顧客查詢頁的現貨專區，請小心修改。</p>
-  <button type="button" className="gb-add-button" disabled={saving} aria-expanded={adding} onClick={()=>{setAdding(v=>!v);setCreateError("")}}>＋ 新增團購</button>
+  <button type="button" className="gb-add-button" disabled={saving} aria-expanded={adding&&newOrder.tab==="arrived"} onClick={()=>{if(adding&&newOrder.tab==="arrived")setAdding(false);else{setAdding(true);setNewOrder(d=>({...d,tab:"arrived",note:d.note==="未到貨"?"":d.note,requestId:crypto.randomUUID()}));}setCreateError("")}}>＋ 新增團購</button>
+  <button type="button" className="gb-add-button" disabled={saving} onClick={()=>{setNewOrder(d=>({...d,tab:"notArrived",note:d.note||"未到貨",requestId:crypto.randomUUID()}));setAdding(true);setCreateError("")}}>＋ 新增未到貨團購</button>
   {adding&&<form className="admin-card gb-create" onSubmit={e=>{e.preventDefault();create()}}>
-   <h2>新增團購</h2>
+   <h2>{newOrder.tab==="notArrived"?"新增未到貨團購":"新增團購"}</h2>
    <fieldset disabled={saving}>
     <label>客戶名稱<span className="gb-name-input"><span aria-hidden="true">@</span><input aria-label="新增客戶名稱" required maxLength={60} placeholder="群組暱稱" value={newOrder.name} onChange={e=>editNewOrder({name:e.target.value.replace(/^[@＠\s]+/,"")})}/></span><small>名稱前自動加 @，已輸入的 @ 不會重複。</small></label>
     <GroupbuyProductInput value={newOrder.item} disabled={saving} onChange={item=>editNewOrder({item})}/>
@@ -114,6 +116,7 @@ export default function Groupbuy(){
    {createError&&<p className="admin-error" role="alert">{createError}</p>}
    <div className="gb-create-actions"><button disabled={saving}>{saving?"正在同步…":"新增並同步試算表"}</button><button type="button" disabled={saving} onClick={()=>setAdding(false)}>取消</button></div>
   </form>}
+  <GroupbuyArrival onMoved={()=>{setSheetRevision(v=>v+1);setRows(null);setCustomerNames([]);setSelectedName(null);setTake({});setQuote(null);setCancelPickupKey(null);setDrafts({});setMsg("到貨名單已同步，可重新查詢客人。");}}/>
   <form className="admin-filter" onSubmit={e=>{e.preventDefault();if(!checkoutBusy&&!quote)search()}}>
    <input aria-label="客戶名稱" placeholder="輸入客戶名稱（可只輸入一部分）" value={q} onChange={e=>setQ(e.target.value)} autoCapitalize="none"/>
    <button disabled={loading||checkoutBusy||!!quote}>{loading?"查詢中…":"查詢"}</button>

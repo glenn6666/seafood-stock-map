@@ -27,7 +27,7 @@ var GB = {
 };
 
 function doGet() {
-  return gbJson_({ ok: true, service: 'groupbuy-sync', version: '2026-12-15-checkout' });
+  return gbJson_({ ok: true, service: 'groupbuy-sync', version: '2026-12-16-arrival' });
 }
 
 function doPost(e) {
@@ -43,6 +43,8 @@ function doPost(e) {
     if (body.action === 'update') return gbJson_(gbUpdate_(body));
     if (body.action === 'create') return gbJson_(gbCreate_(body));
     if (body.action === 'checkout') return gbJson_(gbCheckout_(body));
+    if (body.action === 'arrivalPreview') return gbJson_(gbArrivalPreview_(String(body.item || '')));
+    if (body.action === 'arrival') return gbJson_(gbArrival_(body));
     return gbJson_({ ok: false, code: 'BAD_ACTION', error: '不支援的動作' });
   } catch (err) {
     return gbJson_({ ok: false, code: 'ERROR', error: String(err && err.message || err) });
@@ -230,6 +232,113 @@ function gbSearch_(q) {
 }
 
 // ===== 新增 =====
+function gbDigest_(value) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(value)));
+}
+/** 未到貨表可在 D/G/J 各登記一項；精確選品，不連帶搬走同列的其他商品。 */
+function gbArrivalPlan_(item) {
+  item = gbText_(item);
+  if (!item || item.length > 200) throw new Error('請選擇完整商品名稱');
+  var sheet = gbSheet_('notArrived'), numbers = {}, last = sheet.getLastRow();
+  if (last >= GB.FIRST_ROW) [4,7,10].forEach(function (col) {
+    sheet.getRange(GB.FIRST_ROW, col, last - GB.FIRST_ROW + 1, 1).createTextFinder(item).matchCase(false).matchEntireCell(true).findAll().forEach(function (r) { numbers[r.getRow()] = true; });
+  });
+  var rows = Object.keys(numbers).map(Number).sort(function(a,b){return a-b;});
+  if (rows.length > GB.MAX_ROWS) throw new Error('此商品超過 ' + GB.MAX_ROWS + ' 列，請先在試算表分批整理');
+  var sources = [], entries = [], i = 0;
+  while (i < rows.length) {
+    var first = rows[i], end = i;
+    while (end + 1 < rows.length && rows[end + 1] - rows[end] <= 64 && rows[end + 1] - first < 512) end++;
+    var displays = sheet.getRange(first, 1, rows[end] - first + 1, GB.LAST_COL).getDisplayValues();
+    for (; i <= end; i++) {
+      var row = rows[i], disp = displays[row - first], name = gbText_(disp[2]);
+      if (!name || gbText_(disp[1]) === '公告') continue;
+      var source = { row: row, disp: disp, selected: [] };
+      [3,6,9].forEach(function (slot) {
+        if (gbText_(disp[slot]).toLowerCase() !== item.toLowerCase()) return;
+        var qty = Number(gbText_(disp[slot + 1]).replace(/[$,\s]/g,'')), price = Number(gbText_(disp[slot + 2]).replace(/[$,\s]/g,''));
+        if (!gbText_(disp[slot + 1]) || !gbText_(disp[slot + 2]) || !Number.isSafeInteger(qty) || qty < 1 || qty > 9999 || !Number.isSafeInteger(price) || price < 0 || price > 1000000)
+          throw new Error('未到貨第 ' + row + ' 列的數量或單價異常，請先核對');
+        source.selected.push(slot);
+        entries.push({ row: row, name: name, qty: qty, price: price, subtotal: qty * price, note: gbText_(disp[1]), photo: slot === 3 ? gbText_(disp[13]) : '' });
+      });
+      if (source.selected.length) sources.push(source);
+    }
+  }
+  if (entries.length > GB.MAX_ROWS) throw new Error('本次超過 ' + GB.MAX_ROWS + ' 筆，請先在試算表分批整理');
+  return { item: item, sources: sources, entries: entries, revision: gbDigest_({item:item,sources:sources}) };
+}
+function gbArrivalPreview_(item) {
+  try {
+    var plan = gbArrivalPlan_(item), names = [];
+    plan.entries.forEach(function(e){if(names.indexOf(e.name)<0)names.push(e.name);});
+    return {ok:true,item:plan.item,revision:plan.revision,rows:plan.entries.map(function(e){return {row:e.row,name:e.name,qty:e.qty,price:e.price,subtotal:e.subtotal,note:e.note};}),names:names,
+      count:plan.entries.length,qty:plan.entries.reduce(function(n,e){return n+e.qty;},0),total:plan.entries.reduce(function(n,e){return n+e.subtotal;},0)};
+  } catch(e) { return {ok:false,code:'BAD_ARRIVAL',error:String(e.message || e)}; }
+}
+function gbArrival_(b) {
+  if (!/^[a-f0-9-]{36}$/i.test(String(b.requestId || '')) || typeof b.revision !== 'string' || b.revision.length > 100)
+    return {ok:false,code:'BAD_ARRIVAL',error:'搬移識別不正確，請重新預覽'};
+  var props = PropertiesService.getScriptProperties(), key = 'GB_ARRIVAL_' + b.requestId, signature = gbDigest_({item:b.item,revision:b.revision});
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return {ok:false,code:'BUSY',error:'試算表忙碌中，請稍後再試'};
+  try {
+    var prior = JSON.parse(props.getProperty(key) || 'null');
+    if (prior) {
+      if (prior.signature !== signature) return {ok:false,code:'BAD_ARRIVAL',error:'同次搬移內容不同，請重新預覽'};
+      if (prior.done) return {ok:true,receipt:prior.receipt};
+      return {ok:false,code:'REVIEW_ARRIVAL',error:'這次搬移曾中斷，請先核對已到貨與未到貨表，勿重複搬移。識別：' + b.requestId};
+    }
+    var journals=props.getProperties();
+    for(var journalKey in journals){if(journalKey.indexOf('GB_ARRIVAL_')===0){try{var pending=JSON.parse(journals[journalKey]);if(!pending.done&&pending.item===b.item)return {ok:false,code:'REVIEW_ARRIVAL',error:'這個商品有尚未核對完成的搬移，請先檢查兩個分頁，勿另開重複搬移'};}catch(_){}}}
+    var plan;
+    try { plan = gbArrivalPlan_(b.item); } catch(e) { return {ok:false,code:'BAD_ARRIVAL',error:String(e.message || e)}; }
+    if (!plan.entries.length || plan.revision !== b.revision) return {ok:false,code:'ROW_MOVED',error:'商品、名單、數量或備註已變動，請重新預覽後再搬移'};
+    // 包含同列其他品項的數量／單價也先驗證，避免搬移後無法重算剩餘小計。
+    var updates = plan.sources.map(function(s){
+      var remaining=[];
+      [3,6,9].forEach(function(slot){if(s.selected.indexOf(slot)>=0||!gbText_(s.disp[slot]))return;
+        var q=Number(gbText_(s.disp[slot+1]).replace(/[$,\s]/g,'')),p=Number(gbText_(s.disp[slot+2]).replace(/[$,\s]/g,''));
+        if(!gbText_(s.disp[slot+1])||!gbText_(s.disp[slot+2])||!Number.isSafeInteger(q)||q<1||!Number.isSafeInteger(p)||p<0)throw new Error('同列其他商品數量或單價異常，請先核對第 '+s.row+' 列');
+        remaining.push({item:gbText_(s.disp[slot]),qty:q,price:p});
+      });
+      var expected=remaining.reduce(function(n,e){return n+e.qty*e.price;},0)+plan.entries.filter(function(e){return e.row===s.row;}).reduce(function(n,e){return n+e.subtotal;},0);
+      var existing=gbText_(s.disp[12]);
+      if(existing&&Number(existing.replace(/[$,\s]/g,''))!==expected)throw new Error('第 '+s.row+' 列的 M 欄小計與數量、單價不一致，請先核對再搬移');
+      return {row:s.row,remaining:remaining};
+    });
+    var now=Date.now(),all=props.getProperties();
+    Object.keys(all).forEach(function(k){if(k.indexOf('GB_ARRIVAL_')===0){try{var j=JSON.parse(all[k]);if(j.done&&now-j.at>7*86400000)props.deleteProperty(k);}catch(_){}}});
+    props.setProperty(key,JSON.stringify({signature:signature,item:plan.item,at:now,done:false}));
+    var dest=gbSheet_('arrived'),start=GB.FIRST_ROW,n=plan.entries.length;
+    dest.insertRowsBefore(start,n);
+    var target=dest.getRange(start,1,n,GB.LAST_COL);
+    dest.getRange(start+n,1,1,GB.LAST_COL).copyTo(target,SpreadsheetApp.CopyPasteType.PASTE_FORMAT,false);
+    target.clearDataValidations();
+    target.setValues(plan.entries.map(function(e){var v=Array(GB.LAST_COL).fill('');v[0]=false;v[4]=e.qty;v[5]=e.price;v[12]=e.subtotal;return v;}));
+    var rich=function(t){return SpreadsheetApp.newRichTextValue().setText(t).build();};
+    dest.getRange(start,2,n,3).setRichTextValues(plan.entries.map(function(e){var note=e.note.replace(/^未到貨[，,、；;\s]*/,'');return [rich(note),rich(e.name),rich(plan.item)];}));
+    dest.getRange(start,14,n,1).setRichTextValues(plan.entries.map(function(e){return [rich(e.photo)];}));
+    dest.getRange(start,1,n,1).insertCheckboxes();
+    for(var k=0;k<n;k++)dest.getRange(start+k,1,1,dest.getMaxColumns()).addDeveloperMetadata('GB_CREATE_ID',Utilities.getUuid());
+    SpreadsheetApp.flush();
+    // 全部目的列建立後，才移除來源中的所選商品；其他品項壓回 D/G/J 並保留原備註。
+    var source=gbSheet_('notArrived');
+    updates.forEach(function(u){
+      if(!u.remaining.length){source.getRange(u.row,1,1,13).clearContent();return;}
+      var values=Array(9).fill(''),sum=0;
+      u.remaining.forEach(function(e,i){values[i*3]=/^[=+\-@]/.test(e.item)?"'"+e.item:e.item;values[i*3+1]=e.qty;values[i*3+2]=e.price;sum+=e.qty*e.price;});
+      source.getRange(u.row,4,1,9).setValues([values]);source.getRange(u.row,13).setValue(sum);
+    });
+    SpreadsheetApp.flush();
+    var receipt={id:b.requestId,item:plan.item,count:n,qty:plan.entries.reduce(function(s,e){return s+e.qty;},0),total:plan.entries.reduce(function(s,e){return s+e.subtotal;},0)};
+    gbLog_(b.actor,'arrived',{row:start,name:'共 '+n+' 筆',item:plan.item},{checked:'未到貨',note:''},{checked:'已到貨待取',note:'搬移 '+b.requestId+'；共 '+receipt.qty+' 份／$'+receipt.total});
+    props.setProperty(key,JSON.stringify({signature:signature,item:plan.item,at:now,done:true,receipt:receipt}));
+    try{CacheService.getScriptCache().remove('GB_PRODUCT_NAMES_V1');}catch(_){}
+    return {ok:true,receipt:receipt};
+  } finally {lock.releaseLock();}
+}
+
 /** 同一 requestId 重試只回傳原列；metadata 跟著列移動，避免網路逾時後重複登記。 */
 function gbCreate_(b) {
   var tab = String(b.tab || ''), name = gbText_(b.name).replace(/^[@＠\s]+/, ''),

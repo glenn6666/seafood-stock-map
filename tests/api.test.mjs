@@ -8,7 +8,7 @@ async function api(path,{method="GET",token,body,ip="198.51.100.1"}={}){
  const r=await fetch(BASE+path,{method,headers:h,body:body?JSON.stringify(body):undefined});
  return {status:r.status,data:await r.json()};
 }
-const results=[];async function t(name,fn){try{await fn();results.push(["✅",name])}catch(e){results.push(["❌",name+"："+e.message]);}}
+const results=[];async function t(name,fn){if(process.env.TEST_FILTER&&!new RegExp(process.env.TEST_FILTER).test(name))return;try{await fn();results.push(["✅",name])}catch(e){results.push(["❌",name+"："+e.message]);}}
 const qty=async(tok,id)=>(await api("/api/inventory",{token:tok})).data.items.find(i=>i.id===id).quantity;
 const A="A-肉類-1",B="A-肉類-2",C="D-乾貨區-1";
 let admin,staff,staffId,staff2Token;const staff2=()=>staff2Token;
@@ -73,13 +73,27 @@ await t("橫式菜單：權限、草稿隔離、正式發布、原圖備份與�
  assert.deepEqual((await api(path,{token:staff})).data.draft.pages[2],television);
  assert.deepEqual((await api(path,{token:staff})).data.draft.pages.find(p=>p.id==="merged-menu"),merged);
 });
-await t("後端限制店員：看不到成本、不能管帳號、不能改價",async()=>{
+await t("商品販售：員工可改價／照片／限量／展示與批次上下架，成本與帳號仍受保護",async()=>{
  assert.equal((await api(`/api/products/${encodeURIComponent(A)}`,{method:"PATCH",token:admin,body:{cost:"180",onSale:true,dailyLimit:0,perOrderMax:5}})).status,200);
  const sp=(await api("/api/products",{token:staff})).data.items;assert.ok(sp.every(p=>!("cost" in p)),"店員回應不可含成本");
  assert.equal((await api("/api/products",{token:admin})).data.items.find(p=>p.id===A).cost,"180");
  assert.equal((await api("/api/users",{token:staff})).status,403);
  assert.equal((await api("/api/users",{method:"POST",token:staff,body:{username:"evil",password:"12345678"}})).status,403);
- assert.equal((await api(`/api/products/${encodeURIComponent(A)}`,{method:"PATCH",token:staff,body:{price:"1"}})).status,403);
+ const path=`/api/products/${encodeURIComponent(A)}`;
+ const display=(await api("/api/products",{token:staff})).data.units.find(u=>u.active).id;
+ assert.equal((await api(path,{method:"PATCH",token:staff,body:{price:"299",dailyLimit:20,perOrderMax:3,onSale:true,displayZone:display,imageUrl:"https://example.com/product.webp"}})).status,200);
+ const saved=(await api("/api/products",{token:staff})).data.items.find(p=>p.id===A);
+ assert.equal(saved.price,"299");assert.equal(saved.dailyLimit,20);assert.equal(saved.perOrderMax,3);assert.equal(saved.displayZone,display);assert.equal(saved.imageUrl,"https://example.com/product.webp");
+ for(const body of [{cost:"1"},{costNum:1},{costNum:null,price:"1"}])assert.equal((await api(path,{method:"PATCH",token:staff,body})).status,403);
+ assert.equal((await api(path,{method:"PATCH",body:{price:"1"}})).status,401);
+ assert.equal((await api(path,{method:"PATCH",token:staff,body:{dailyLimit:-1}})).status,400);
+ assert.equal((await api("/api/products/bulk-on-sale",{method:"POST",token:staff,body:{ids:[A,B],onSale:true}})).status,200);
+ assert.equal((await api("/api/products/bulk-on-sale",{method:"POST",token:staff,body:{ids:[B],onSale:false}})).status,200);
+ const {readFile}=await import("node:fs/promises");const photo=await readFile(new URL("../products/20261124/mullet-roe.webp",import.meta.url));
+ const uploaded=await fetch(BASE+"/api/products/photos",{method:"POST",headers:{Authorization:`Bearer ${staff}`,"Content-Type":"image/webp"},body:photo});
+ assert.equal(uploaded.status,200);const uploadedPhoto=await uploaded.json();assert.match(uploadedPhoto.imageUrl,/^\/api\/public\/dine-photos\//);
+ assert.equal((await api(path,{method:"PATCH",token:staff,body:{imageUrl:uploadedPhoto.imageUrl}})).status,200);
+ assert.equal((await api(path,{method:"PATCH",token:staff,body:{price:"269",dailyLimit:0,perOrderMax:5,displayZone:"",imageUrl:""}})).status,200);
  const inv=(await api("/api/inventory",{token:staff})).data.items.find(i=>i.id===A);
  assert.equal((await api("/api/inventory",{method:"POST",token:staff,body:{...inv,price:"1"}})).status,403,"店員改價應被拒");
  const ok=await api("/api/inventory",{method:"POST",token:staff,body:{...inv,quantity:inv.quantity+2,expectedQuantity:inv.quantity}});
@@ -180,23 +194,23 @@ await t("店員新增商品不能設定售價（後端改用目錄售價／空�
  r=await api("/api/inventory",{method:"POST",token:admin,body:{...base,id:"custom-new-2",name:"新品2",price:"150"}});
  assert.equal((await api("/api/inventory",{token:admin})).data.items.find(i=>i.id==="custom-new-2").price,"150","管理員可設售價");
 });
-await t("批次上架／下架：僅管理員；預設不上架",async()=>{
+await t("批次上架／下架：管理員與店員均可；預設不上架",async()=>{
  const ids=["A-肉類-3","custom-new-1","custom-new-2"];
  let m=(await api("/api/public/menu")).data.items;assert.ok(ids.every(id=>!m.some(i=>i.id===id)),"新商品預設不上架");
- assert.equal((await api("/api/products/bulk-on-sale",{method:"POST",token:staff2(),body:{ids,onSale:true}})).status,403);
+ assert.equal((await api("/api/products/bulk-on-sale",{method:"POST",token:staff2(),body:{ids,onSale:true}})).status,200);
  let r=await api("/api/products/bulk-on-sale",{method:"POST",token:admin,body:{ids,onSale:true}});assert.equal(r.data.changed,3);
  m=(await api("/api/public/menu")).data.items;assert.ok(ids.every(id=>m.some(i=>i.id===id)));
  r=await api("/api/products/bulk-on-sale",{method:"POST",token:admin,body:{ids,onSale:false}});assert.equal(r.data.changed,3);
  m=(await api("/api/public/menu")).data.items;assert.ok(ids.every(id=>!m.some(i=>i.id===id)));
 });
-await t("顧客端展示櫃：自動分配、管理員可設定、店員不能改、公開 API 不含儲位／成本",async()=>{
+await t("顧客端展示櫃：管理員與店員可指定商品位置，店員不能改櫃名，公開 API 不含儲位／成本",async()=>{
  let m=(await api("/api/public/menu")).data;
  assert.ok(Array.isArray(m.units)&&m.units.some(u=>u.type==="tank")&&m.units.some(u=>u.type==="freezer"),"預設展示櫃");
  const a=m.items.find(i=>i.id===A);assert.deepEqual(Object.keys(a.displayUnit).sort(),["area","id","kind","name","type"]);
  assert.equal(a.displayUnit.id,"f1","肉類自動分到 01 牛肉冷藏櫃");
  assert.deepEqual(m.units.map(u=>u.id),["f1","f2","f3","c1","c2","c3","t1","t4","t7","s7"],"新配置 10 個展示櫃，舊櫃停用");
  const s=JSON.stringify(m);for(const f of ["zone","cost","photoId","fridgeId","positionNote","quantity","displayZone","01-left","photo-1"])assert.ok(!s.includes(`"${f}"`)&&!s.includes(f==="01-left"||f==="photo-1"?f:"\u0000"),`公開 API 不可含 ${f}`);
- assert.equal((await api(`/api/products/${encodeURIComponent(A)}`,{method:"PATCH",token:staff2(),body:{displayZone:"t1"}})).status,403,"店員不能改展示櫃");
+ assert.equal((await api(`/api/products/${encodeURIComponent(A)}`,{method:"PATCH",token:staff2(),body:{displayZone:"t1"}})).status,200,"店員可指定商品展示櫃");
  assert.equal((await api("/api/display-units/t1",{method:"PATCH",token:staff2(),body:{name:"x"}})).status,403,"店員不能改展示櫃名稱");
  assert.equal((await api(`/api/products/${encodeURIComponent(A)}`,{method:"PATCH",token:admin,body:{displayZone:"no-such"}})).status,400);
  assert.equal((await api(`/api/products/${encodeURIComponent(A)}`,{method:"PATCH",token:admin,body:{displayZone:"t1"}})).status,200);

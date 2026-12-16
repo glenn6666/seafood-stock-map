@@ -25,10 +25,11 @@ class FakeSheet{
    setValue:v=>{(s.data[r-1]??=[])[c-1]=v;s.writes.push([r,c,v])},
    setValues:vs=>{for(let i=0;i<nr;i++)for(let j=0;j<nc;j++){(s.data[r-1+i]??=[])[c-1+j]=vs[i][j];s.writes.push([r+i,c+j,vs[i][j]])}},
    setRichTextValue:v=>{(s.data[r-1]??=[])[c-1]=v.text;s.writes.push([r,c,v.text])},
-   setNumberFormat(){return this},copyTo(){},clearDataValidations(){},insertCheckboxes(){s.data[r-1][c-1]=false;return this},
+   setRichTextValues:vs=>{for(let i=0;i<nr;i++)for(let j=0;j<nc;j++){(s.data[r-1+i]??=[])[c-1+j]=vs[i][j].text;s.writes.push([r+i,c+j,vs[i][j].text])}},
+   setNumberFormat(){return this},copyTo(){},clearDataValidations(){},insertCheckboxes(){for(let i=0;i<nr;i++)s.data[r-1+i][c-1]=false;return this},
    addDeveloperMetadata:(key,value)=>{(s.metadata??=[]).push({row:r,key,value})},
    getDeveloperMetadata:()=> (s.metadata??[]).filter(m=>m.row===r).map(m=>({getKey:()=>m.key,getValue:()=>m.value})),
-   clearContent:()=>{(s.data[r-1]??=[])[c-1]="";s.writes.push([r,c,""])},
+   clearContent:()=>{for(let i=0;i<nr;i++)for(let j=0;j<nc;j++){(s.data[r-1+i]??=[])[c-1+j]="";s.writes.push([r+i,c+j,""])}},
    getDataValidation:()=>s.checkbox&&c===1?{getCriteriaType:()=>"CHECKBOX"}:null,
    getDataValidations:()=>Array.from({length:nr},()=>Array.from({length:nc},()=>s.checkbox&&c===1?{getCriteriaType:()=>"CHECKBOX"}:null)),
    createTextFinder:text=>{let exact=false,cs=true;const f={matchCase:v=>(cs=v,f),matchEntireCell:v=>(exact=v,f),
@@ -72,6 +73,30 @@ await t("大量命中批次讀取：保留新建列指紋、布林與 M 欄，�
 });
 
 // ---------- Apps Script ----------
+await t("商品到貨：精確跨 D/G/J 搬所有客人，保留同列其他品項、金額、備註，重送不重複",()=>{
+ const arrived=new FakeSheet(1505777704,[H,mk(false,"舊單","@原客","魚",1,90)]);
+ const a=mk(false,"未到貨 已付訂金","@甲","蝦",2,100);a[6]="魚";a[7]=3;a[8]=80;a[9]="蝦";a[10]=1;a[11]=100;a[12]=540;
+ const notArr=new FakeSheet(1460314999,[H,a,mk(false,"未到貨","@乙","蝦",1,120),mk(false,"未到貨","@丙","蝦B",1,200)],{checkbox:false});
+ const f=loadScript([arrived,notArr]),p=f.post({action:"arrivalPreview",item:"蝦"});
+ assert.equal(p.ok,true);assert.equal(p.count,3);assert.equal(p.qty,4);assert.equal(p.total,420);assert.deepEqual(p.names,["@甲","@乙"]);assert.equal(arrived.writes.length,0);assert.equal(notArr.writes.length,0);
+ const b={action:"arrival",item:"蝦",revision:p.revision,requestId:randomUUID(),actor:"店員"};const d=f.post(b);assert.equal(d.ok,true,JSON.stringify(d));assert.equal(d.receipt.count,3);assert.equal(arrived.data.length,5);
+ const now=f.post({action:"search",q:"甲"});assert.equal(now.rows.filter(r=>r.tab==="arrived").length,2);assert.ok(now.rows.filter(r=>r.tab==="arrived").every(r=>!r.checked&&r.canTick&&r.note==="已付訂金"));
+ assert.notEqual(now.rows[0].fp,now.rows[1].fp);assert.equal(notArr.data[1][2],"@甲");assert.equal(notArr.data[1][3],"魚");assert.equal(notArr.data[1][4],3);assert.equal(notArr.data[1][12],240);assert.equal(notArr.data[2][2],"");assert.equal(notArr.data[3][3],"蝦B");
+ assert.equal(f.post(b).ok,true);assert.equal(arrived.data.length,5);assert.equal(f.post({action:"arrivalPreview",item:"蝦"}).count,0);
+});
+await t("商品到貨：預覽後資料變動、空名單、錯誤數量及同列其他商品異常不搬移",()=>{
+ for(const bad of ['stale','quantity','other']){
+  const f=fixture(),p=f.post({action:"arrivalPreview",item:"蟹"});assert.equal(p.count,1);
+  if(bad==='stale')f.notArr.data[1][1]='改過備註';if(bad==='quantity')f.notArr.data[1][4]=0;if(bad==='other'){f.notArr.data[1][6]='其他品項';f.notArr.data[1][7]='待確認';}
+  const d=f.post({action:"arrival",item:"蟹",revision:p.revision,requestId:randomUUID()});assert.equal(d.ok,false);assert.equal(f.arrived.writes.length,0);assert.equal(f.notArr.writes.length,0);
+ }
+ const f=fixture(),p=f.post({action:"arrivalPreview",item:"不存在"});assert.equal(p.ok,true);assert.equal(p.count,0);assert.equal(f.post({action:"arrival",item:"不存在",revision:p.revision,requestId:randomUUID()}).ok,false);
+});
+await t("商品到貨：中斷後同次與另開請求均擋下，不重複插入目的列",()=>{
+ const f=fixture(),p=f.post({action:"arrivalPreview",item:"蟹"}),b={action:"arrival",item:"蟹",revision:p.revision,requestId:randomUUID()};
+ const range=f.arrived.getRange.bind(f.arrived);f.arrived.getRange=(...a)=>{const r=range(...a);if(a[1]===1&&a[3]===16)r.setValues=()=>{throw Error('interrupted')};return r};
+ assert.equal(f.post(b).ok,false);const n=f.arrived.data.length;assert.equal(f.post(b).code,"REVIEW_ARRIVAL");assert.equal(f.post({...b,requestId:randomUUID()}).code,"REVIEW_ARRIVAL");assert.equal(f.arrived.data.length,n);assert.equal(f.notArr.writes.length,0);
+});
 await t("部分取貨：拆出已取列、保留剩餘數量／金額與備註，重送不重複拆單",()=>{
  const arrived=new FakeSheet(1505777704,[H,mk(false,"已付訂金","@甲","蝦",5,100)]);arrived.data[1][12]=500;
  const f=loadScript([arrived,new FakeSheet(1460314999,[H],{checkbox:false})]);
@@ -241,6 +266,13 @@ await t("checkout：員工批次取貨只轉送允許欄位，非法數量、重
  for(const patch of [{total:1.5},{items:[]},{items:[...b.items,...b.items]},{items:[{...b.items[0],qty:0}]},{requestId:"bad"}]){
   const bad=await call("POST","/api/groupbuy/checkout",{...b,...patch});assert.equal(bad.err.status,400);assert.equal(bad.calls.length,0);
  }
+});
+await t("到貨路由：僅允許商品、預覽識別與請求識別，轉送員工身分與拒絕無效輸入",async()=>{
+ let payload;const response=async(u,i)=>{payload=JSON.parse(i.body);return new Response(JSON.stringify({ok:true,receipt:{count:2,qty:3,total:300},rows:[],names:[],revision:'rev'}))};
+ const p=await call('GET','/api/groupbuy/arrival-preview?item=蝦',undefined,env,response);assert.equal(p.err,undefined);assert.equal(payload.action,'arrivalPreview');
+ const d=await call('POST','/api/groupbuy/arrival',{item:'蝦',revision:'rev',requestId:randomUUID(),sourceSheet:'evil'},env,response);assert.equal(d.err,undefined);assert.equal(d.out.receipt.count,2);assert.equal(payload.action,'arrival');assert.equal(payload.actor,'clerk（店員）');assert.equal(payload.sourceSheet,undefined);
+ assert.equal((await call('POST','/api/groupbuy/arrival',{item:'蝦',revision:'',requestId:'bad'})).err.status,400);
+ assert.equal((await call('GET','/api/groupbuy/arrival-preview?item=')).err.status,400);
 });
 for(const [m,n] of results)console.log(m,n);
 if(results.some(r=>r[0]==="❌"))process.exit(1);

@@ -548,10 +548,14 @@ async function route(request:Request,env:Env,url:URL):Promise<unknown>{
  if(p==="/api/display-units"&&m==="GET"){requireRole(actor,"admin","staff");return {units:(await getUnits(env)).map(u=>({...u,active:!!u.active}))}}
  const du=p.match(/^\/api\/display-units\/([a-z0-9-]{1,40})$/);
  if(du&&m==="PATCH"){requireRole(actor,"admin");return updateUnit(env,du[1],await readJson(request))}
- if(p==="/api/products/photos"&&m==="POST")return uploadDinePhoto(request,env,requireRole(actor,"admin")); // 商品照片沿用 dine_photos 儲存
- if(p==="/api/products/bulk-on-sale"&&m==="POST"){requireRole(actor,"admin");return bulkOnSale(env,await readJson(request))}
+ if(p==="/api/products/photos"&&m==="POST")return uploadDinePhoto(request,env,requireRole(actor,"admin","staff")); // 商品照片沿用 dine_photos 儲存
+ if(p==="/api/products/bulk-on-sale"&&m==="POST"){requireRole(actor,"admin","staff");return bulkOnSale(env,await readJson(request))}
  const pm=p.match(/^\/api\/products\/(.{1,300})$/);
- if(pm&&m==="PATCH"){requireRole(actor,"admin");return updateProduct(env,decodeURIComponent(pm[1]),await readJson(request))}
+ if(pm&&m==="PATCH"){
+  const a=requireRole(actor,"admin","staff"),b=await readJson(request);
+  if(a.role!=="admin"&&(b.cost!==undefined||b.costNum!==undefined))throw new HttpError(403,"成本僅限管理員編輯");
+  return updateProduct(env,decodeURIComponent(pm[1]),b);
+ }
  if(p==="/api/orders"&&m==="GET"){
   requireRole(actor,"admin","staff");
   const st=url.searchParams.get("status");

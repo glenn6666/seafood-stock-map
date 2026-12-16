@@ -18,6 +18,7 @@ export type LineOrderItem = {
 };
 
 export type LineOrderInput = {
+  kind?: "frozen";
   orderNo: string;
   customerName?: string;
   phone?: string;
@@ -57,7 +58,7 @@ function totalLine(order: LineOrderInput) {
 
 function header(order: LineOrderInput) {
   const lines = [
-    "您好，這是我在安星水產的線上點餐，麻煩幫忙確認，謝謝！",
+    order.kind === "frozen" ? "您好，我想訂購安星水產冷凍現貨，麻煩幫忙確認，謝謝！" : "您好，這是我在安星水產的線上點餐，麻煩幫忙確認，謝謝！",
     "",
     `訂單編號：${order.orderNo}`,
   ];
@@ -73,16 +74,16 @@ function compose(order: LineOrderInput, itemMode: "full" | "compact" | "name" | 
   const parts = [header(order), ""];
   const items = order.items ?? [];
   if (itemMode !== "none" && items.length) {
-    parts.push("餐點：");
+    parts.push(order.kind === "frozen" ? "冷凍商品：" : "餐點：");
     parts.push(...items.map((item) => itemLine(item, itemMode)));
     parts.push("");
   } else if (itemMode === "none" && items.length) {
-    parts.push(`餐點共 ${items.length} 項，詳見下方查詢連結。`, "");
+    parts.push(`${order.kind === "frozen" ? "商品" : "餐點"}共 ${items.length} 項，詳見下方查詢連結。`, "");
   }
   parts.push(totalLine(order));
   if (order.note) parts.push("", `備註：${order.note}`);
   if ((itemMode === "none" || !items.length) && lookupUrl) parts.push("", `查詢連結：${lookupUrl}`);
-  parts.push("", CLOSING);
+  parts.push("", order.kind === "frozen" ? "麻煩店家確認現貨與取貨時間，謝謝！" : CLOSING);
   return parts.join("\n");
 }
 
@@ -98,7 +99,7 @@ export function buildLineOrderShare(order: LineOrderInput, lookupUrl?: string): 
     if (url.length <= MAX_LINE_URL_LENGTH) return {text, url, trimmed: mode !== "full"};
   }
   const fallback = [
-    `您好，我的訂單編號是 ${order.orderNo}，麻煩店家確認餐點與取餐時間，謝謝！`,
+    `您好，我的訂單編號是 ${order.orderNo}，麻煩店家確認${order.kind === "frozen" ? "現貨與取貨" : "餐點與取餐"}時間，謝謝！`,
     lookupUrl ? `查詢連結：${lookupUrl}` : "",
   ].filter(Boolean).join("\n");
   return {text: fallback, url: lineOaMessageUrl(fallback), trimmed: true};

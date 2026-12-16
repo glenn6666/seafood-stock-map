@@ -1,4 +1,4 @@
-// node --experimental-strip-types --import ./tests/ts-ext-loader.mjs tests/line-order.test.mjs
+// node --experimental-strip-types --loader ./tests/ts-ext-loader.mjs tests/line-order.test.mjs
 import assert from "node:assert/strict";
 import {buildLineOrderShare, lineOaMessageUrl, LINE_OA_ID, LINE_URL_PREFIX, MAX_LINE_URL_LENGTH} from "../web/src/dine/line-order.ts";
 
@@ -56,6 +56,11 @@ assert.doesNotMatch(noPhone.text, /備註：/);
 assert.match(noPhone.text, /合計 \$100$/m);
 assert.equal(noPhone.trimmed, false);
 
+const frozen=buildLineOrderShare({...sample,kind:"frozen",items:[{name:"6兩烏魚子",qty:2,unit:"份",unitPrice:950}],total:1900},lookup);
+assert.match(frozen.text,/冷凍現貨/);assert.match(frozen.text,/冷凍商品：/);assert.match(frozen.text,/6兩烏魚子 × 2 份　\$1900/);assert.match(frozen.text,/現貨與取貨時間/);
+assert.equal(decodeURIComponent(frozen.url.slice(LINE_URL_PREFIX.length)),frozen.text);
+const frozenFallback=buildLineOrderShare({...sample,kind:"frozen",items:longItems},lookup);
+assert.ok(frozenFallback.url.length<=MAX_LINE_URL_LENGTH);assert.match(frozenFallback.text,/查詢連結：/);assert.doesNotMatch(frozenFallback.text,/餐點/);
 console.log("line-order tests ok");
 console.log("--- sample text ---");
 console.log(share.text);

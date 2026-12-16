@@ -24,7 +24,8 @@ async function callScript(env:GroupbuyEnv,payload:Record<string,unknown>,doFetch
  const code=String(d.code??"");
  // 腳本回報的錯誤：衝突／列移動 → 409，輸入問題 → 400，其餘 → 502
  if(code==="CONFLICT"||code==="ROW_MOVED")throw new HttpError(409,String(d.error??"資料已變動，請重新查詢"),{code,row:d.row});
- if(code==="BAD_QUERY"||code==="BAD_NOTE"||code==="BAD_ROW"||code==="BAD_TAB"||code==="BAD_CREATE"||code==="BAD_CHECKOUT"||code==="NOTHING"||code==="NO_CHECKBOX")throw new HttpError(400,String(d.error??"輸入不正確"),{code,row:d.row});
+ if(code==="BAD_QUERY"||code==="BAD_NOTE"||code==="BAD_ROW"||code==="BAD_TAB"||code==="BAD_CREATE"||code==="BAD_CHECKOUT"||code==="BAD_ARRIVAL"||code==="NOTHING"||code==="NO_CHECKBOX")throw new HttpError(400,String(d.error??"輸入不正確"),{code,row:d.row});
+ if(code==="REVIEW_ARRIVAL")throw new HttpError(409,String(d.error??"請先核對本次到貨搬移結果"),{code});
  if(code==="REVIEW_CHECKOUT")throw new HttpError(409,String(d.error??"請先核對這次結算的取貨紀錄"),{code});
  if(code==="BUSY")throw new HttpError(503,String(d.error??"試算表忙碌中，請稍後再試"));
  if(code==="FORBIDDEN"||code==="NOT_CONFIGURED")throw new HttpError(503,"團購試算表的密鑰設定不一致，請店主重新設定");
@@ -43,6 +44,18 @@ function cleanRow(r:any){
 
 export async function groupbuyRoute(request:Request,env:GroupbuyEnv,url:URL,actor:Actor,readJson:(r:Request)=>Promise<any>,doFetch?:Fetcher):Promise<unknown>{
  const p=url.pathname,m=request.method;
+ if(p==="/api/groupbuy/arrival-preview"&&m==="GET"){
+  const item=text(url.searchParams.get("item")??"",200,"商品名稱");if(!item)throw new HttpError(400,"請選擇完整商品名稱");
+  const d=await callScript(env,{action:"arrivalPreview",item},doFetch);
+  return {item,revision:String(d.revision??"").slice(0,100),rows:(Array.isArray(d.rows)?d.rows:[]).slice(0,300).map((r:any)=>({row:Number(r.row)|0,name:String(r.name??"").slice(0,120),qty:Number(r.qty),price:Number(r.price),subtotal:Number(r.subtotal),note:String(r.note??"").slice(0,MAX_NOTE+5)})),names:(Array.isArray(d.names)?d.names:[]).slice(0,300).filter((n:unknown)=>typeof n==="string").map((n:string)=>n.slice(0,120)),count:Number(d.count)|0,qty:Number(d.qty),total:Number(d.total)};
+ }
+ if(p==="/api/groupbuy/arrival"&&m==="POST"){
+  const b=await readJson(request),item=text(b.item,200,"商品名稱"),revision=text(b.revision,100,"預覽識別");
+  if(!item||!revision||typeof b.requestId!=="string"||! /^[a-f0-9-]{36}$/i.test(b.requestId))throw new HttpError(400,"請先預覽到貨名單");
+  const who=actor.kind==="user"?`${actor.username}（${actor.role==="admin"?"管理員":"店員"}）`:"管理密碼";
+  const d=await callScript(env,{action:"arrival",item,revision,requestId:b.requestId,actor:who},doFetch);
+  return {receipt:{id:b.requestId,item,count:Number(d.receipt?.count)|0,qty:Number(d.receipt?.qty),total:Number(d.receipt?.total)}};
+ }
  if(p==="/api/groupbuy/checkout"&&m==="POST"){
   const b=await readJson(request);
   if(typeof b?.requestId!=="string"||! /^[a-f0-9-]{36}$/i.test(b.requestId)||!Array.isArray(b.items)||!b.items.length||b.items.length>30||!Number.isSafeInteger(b.total))throw new HttpError(400,"結算資料不正確（每次最多 30 項）");
