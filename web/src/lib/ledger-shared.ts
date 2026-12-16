@@ -7,6 +7,8 @@ export const entryKey=(e:{date:string;category:string;item:string;qty:number;uni
 export const s=(v:unknown)=>v===null||v===undefined?"":String(v).trim();
 export const num=(v:unknown)=>{if(typeof v==="number")return Number.isFinite(v)?v:0;const n=parseFloat(s(v).replace(/[,\s$元]/g,"").replace(/^NT/,""));return Number.isFinite(n)?n:0};
 const pad=(n:number)=>String(n).padStart(2,"0");
+/** 試算表「日期」欄少/多打一碼的已知錯誤 → 實際日期（2026-12-15 經本人確認）。D1 已照此修正；匯入時套用，hash 才會與 D1 一致、不會重複新增。 */
+export const DATE_FIXES:Record<string,string>={"2025021":"2025-02-21","2025022":"2025-02-22","202506015":"2025-06-15","202506019":"2025-06-19"};
 /** 各種日期 → YYYY-MM-DD：Excel 序號、Date、2024/01/27、20240127、民國 0113/04/26 或 113/4/26 */
 export function toDate(v:unknown):string{
  if(v instanceof Date&&!isNaN(+v))return `${v.getFullYear()}-${pad(v.getMonth()+1)}-${pad(v.getDate())}`;
@@ -34,7 +36,9 @@ export function parseLedgerWorkbook(wb:Workbook):Parsed{
  const d=find(wb,"每日收支紀錄");const occ=new Map<string,number>();
  if(d){for(const r of d.slice(2)){const b=s(r[1]);if(!b)continue;
    const sp=b.indexOf(" ");const category=s(r[4])||(sp<0?b:b.slice(0,sp)).trim();const item=s(r[5])||(sp<0?"":b.slice(sp+1)).trim();
-   const date=toDate(r[22])||toDate(r[2]);if(!date){w.push(`日期無法判讀：${s(r[2])} ${b}`);continue}
+   const rawD=s(r[2]).replace(/\.0$/,"");const date=DATE_FIXES[rawD]||toDate(r[22])||toDate(r[2]);
+   if(rawD&&!DATE_FIXES[rawD]&&!/^\d{8}$/.test(rawD)&&/^\d+$/.test(rawD))w.push("日期欄不是 8 碼，已用「年月日」欄推算（可能不準）："+rawD+" "+b);
+   if(!date){w.push(`日期無法判讀：${s(r[2])} ${b}`);continue}
    const qty=num(r[7]),unitPrice=num(r[8]);const amount=num(r[12])||qty*unitPrice;const kind=s(r[26])||kindOf.get(category)||"支出";
    const signed=r[13]!==undefined&&r[13]!==null&&s(r[13])!==""?num(r[13]):(kind==="收入"?amount:-amount);
    const e:EntryIn={date,rawDate:s(r[2]).replace(/\.0$/,""),kind,category,item,note:s(r[6]),qty,unitPrice,tax:num(r[11]),amount,signed,staff:s(r[9]),party:s(r[14]),recorder:s(r[15]),company:s(r[16]),contact:s(r[17]),taxId:s(r[18]),payMethod:s(r[19]),bank:s(r[20]),postedDate:toDate(r[23]),cashNote:s(r[24])};
