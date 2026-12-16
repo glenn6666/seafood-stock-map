@@ -78,7 +78,9 @@ export async function groupbuyRoute(request:Request,env:GroupbuyEnv,url:URL,acto
  }
  if(p==="/api/groupbuy/products"&&m==="GET"){
   const q=text(url.searchParams.get("q")??"",200,"商品關鍵字");
-  const d=await callScript(env,{action:"products",q},doFetch);
+  const tab=url.searchParams.get("tab")??"";
+  if(tab&&tab!=="notArrived")throw new HttpError(400,"商品搜尋分頁不正確");
+  const d=await callScript(env,{action:"products",q,...(tab?{tab}:{})},doFetch);
   return {products:(Array.isArray(d.products)?d.products:[]).filter((v:unknown)=>typeof v==="string").slice(0,50).map((v:string)=>v.slice(0,200)),truncated:d.truncated===true};
  }
  if(p==="/api/groupbuy/create"&&m==="POST"){

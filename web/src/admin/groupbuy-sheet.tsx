@@ -50,24 +50,24 @@ export function GroupbuySheet({revision}:{revision:number}){
  </aside>;
 }
 
-export function GroupbuyProductInput({value,onChange,disabled}:{value:string;onChange:(v:string)=>void;disabled:boolean}){
+export function GroupbuyProductInput({value,onChange,disabled,pendingOnly=false}:{value:string;onChange:(v:string)=>void;disabled:boolean;pendingOnly?:boolean}){
  const id=useId(),[open,setOpen]=useState(false),[products,setProducts]=useState<string[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState(""),[more,setMore]=useState(false);
  useEffect(()=>{
   if(!open)return;
   const controller=new AbortController();setLoading(true);setProducts([]);setError("");
   const timer=setTimeout(async()=>{try{
-   const res=await inventoryFetch("/api/groupbuy/products?q="+encodeURIComponent(value.trim()),{signal:controller.signal});
+   const res=await inventoryFetch("/api/groupbuy/products?q="+encodeURIComponent(value.trim())+(pendingOnly?"&tab=notArrived":""),{signal:controller.signal});
    if(!res.ok)throw new Error(await errorText(res,"商品名稱讀取失敗"));
    const d=await res.json();if(!controller.signal.aborted){setProducts(d.products);setMore(!!d.truncated)}
   }catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:"商品名稱讀取失敗")}
   finally{if(!controller.signal.aborted)setLoading(false)}},250);
   return ()=>{clearTimeout(timer);controller.abort()};
- },[open,value]);
+ },[open,value,pendingOnly]);
  return <div className="gb-product-field" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setOpen(false)}}>
   <label htmlFor={id}>品項</label><input id={id} required maxLength={200} placeholder="輸入關鍵字搜尋商品名稱" value={value} disabled={disabled} autoComplete="off" aria-expanded={open} aria-controls={id+"-results"} aria-describedby={id+"-hint"} onFocus={()=>setOpen(true)} onKeyDown={e=>{if(e.key==="Escape")setOpen(false)}} onChange={e=>{onChange(e.target.value);setOpen(true)}}/>
-  <small id={id+"-hint"}>點選商品名稱填入，也可以自行輸入新品項。</small>
+  <small id={id+"-hint"}>{pendingOnly?"僅搜尋未到貨訂單的商品，請點選完整名稱。":"點選商品名稱填入，也可以自行輸入新品項。"}</small>
   {open&&<div id={id+"-results"} className="gb-product-results" aria-label="商品搜尋結果">
-   {loading?<p role="status">搜尋商品中…</p>:error?<p role="alert">{error}，仍可自行輸入名稱。</p>:<>{products.map(name=><button type="button" key={name} onClick={()=>{onChange(name);setOpen(false)}}>{name}</button>)}{!products.length&&<p>沒有符合的商品，可直接使用輸入的名稱。</p>}{more&&<p>符合商品超過 50 項，請輸入更完整的關鍵字。</p>}</>}
+   {loading?<p role="status">搜尋商品中…</p>:error?<p role="alert">{error}，仍可自行輸入名稱。</p>:<>{products.map(name=><button type="button" key={name} onClick={()=>{onChange(name);setOpen(false)}}>{name}</button>)}{!products.length&&<p>{pendingOnly?"沒有符合的未到貨商品，請確認關鍵字。":"沒有符合的商品，可直接使用輸入的名稱。"}</p>}{more&&<p>符合商品超過 50 項，請輸入更完整的關鍵字。</p>}</>}
   </div>}
  </div>;
 }

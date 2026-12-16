@@ -27,7 +27,7 @@ var GB = {
 };
 
 function doGet() {
-  return gbJson_({ ok: true, service: 'groupbuy-sync', version: '2026-12-16-arrival' });
+  return gbJson_({ ok: true, service: 'groupbuy-sync', version: '2026-12-16-pending-products' });
 }
 
 function doPost(e) {
@@ -38,7 +38,7 @@ function doPost(e) {
     if (!gbSame_(String(body.secret || ''), secret)) return gbJson_({ ok: false, code: 'FORBIDDEN', error: '密鑰不正確' });
     if (body.action === 'ping') return gbJson_({ ok: true });
     if (body.action === 'sheet') return gbJson_(gbSheetView_(body));
-    if (body.action === 'products') return gbJson_(gbProducts_(String(body.q || '')));
+    if (body.action === 'products') return gbJson_(gbProducts_(String(body.q || ''), String(body.tab || '')));
     if (body.action === 'search') return gbJson_(gbSearch_(String(body.q || '')));
     if (body.action === 'update') return gbJson_(gbUpdate_(body));
     if (body.action === 'create') return gbJson_(gbCreate_(body));
@@ -181,20 +181,22 @@ function gbSheetView_(b) {
     rows: rows };
 }
 /** 品項可出現在 D/G/J 欄；跨兩表搜尋並去重，不回傳客戶資料。 */
-function gbProducts_(q) {
+function gbProducts_(q, tab) {
   q = gbText_(q).toLowerCase();
+  if (tab && tab !== 'notArrived') return { ok: false, code: 'BAD_TAB' };
   if (q.length > 200) return { ok: false, code: 'BAD_QUERY' };
-  var names = null, cache = CacheService.getScriptCache(), key = 'GB_PRODUCT_NAMES_V1';
+  var names = null, cache = CacheService.getScriptCache(), key = 'GB_PRODUCT_NAMES_V1' + (tab ? '_PENDING' : '');
   try { names = JSON.parse(cache.get(key) || 'null'); } catch (_) {}
   if (!Array.isArray(names)) {
   names = [];
   var seen = Object.create(null);
-  ['arrived', 'notArrived'].forEach(function (tab) {
-    var sheet = gbSheet_(tab), last = sheet.getLastRow();
+  (tab ? ['notArrived'] : ['arrived', 'notArrived']).forEach(function (sheetTab) {
+    var sheet = gbSheet_(sheetTab), last = sheet.getLastRow();
     if (last < 2) return;
-    var values = sheet.getRange(2, 4, last - 1, 7).getDisplayValues();
+    var values = sheet.getRange(2, 2, last - 1, 9).getDisplayValues();
     values.forEach(function (row) {
-      [0, 3, 6].forEach(function (col) {
+      if (tab && (!gbText_(row[1]) || gbText_(row[0]) === '公告')) return;
+      [2, 5, 8].forEach(function (col) {
         var name = gbText_(row[col]);
         if (!name || seen[name]) return;
         seen[name] = true;
@@ -334,7 +336,7 @@ function gbArrival_(b) {
     var receipt={id:b.requestId,item:plan.item,count:n,qty:plan.entries.reduce(function(s,e){return s+e.qty;},0),total:plan.entries.reduce(function(s,e){return s+e.subtotal;},0)};
     gbLog_(b.actor,'arrived',{row:start,name:'共 '+n+' 筆',item:plan.item},{checked:'未到貨',note:''},{checked:'已到貨待取',note:'搬移 '+b.requestId+'；共 '+receipt.qty+' 份／$'+receipt.total});
     props.setProperty(key,JSON.stringify({signature:signature,item:plan.item,at:now,done:true,receipt:receipt}));
-    try{CacheService.getScriptCache().remove('GB_PRODUCT_NAMES_V1');}catch(_){}
+    try{CacheService.getScriptCache().remove('GB_PRODUCT_NAMES_V1'); CacheService.getScriptCache().remove('GB_PRODUCT_NAMES_V1_PENDING');}catch(_){}
     return {ok:true,receipt:receipt};
   } finally {lock.releaseLock();}
 }
@@ -386,7 +388,7 @@ function gbCreate_(b) {
     sheet.getRange(row, GB.COL.PRICE).setNumberFormat('"$"#,##0');
     sheet.getRange(row, GB.COL.SUBTOTAL).setNumberFormat('"$"#,##0');
     SpreadsheetApp.flush();
-    try { CacheService.getScriptCache().remove('GB_PRODUCT_NAMES_V1'); } catch (_) {}
+    try { CacheService.getScriptCache().remove('GB_PRODUCT_NAMES_V1'); CacheService.getScriptCache().remove('GB_PRODUCT_NAMES_V1_PENDING'); } catch (_) {}
     var after = gbReadRow_(sheet, tab, row);
     gbLog_(b.actor, tab, after, { checked: '新增', note: '' }, { checked: after.checked, note: after.note });
     return { ok: true, row: after };

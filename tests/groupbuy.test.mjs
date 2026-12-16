@@ -151,6 +151,18 @@ await t("商品關鍵字：跨兩分頁與 D/G/J 欄搜尋、去重、限制數�
  f.cache.clear();
  const limited=f.post({action:"products",q:"蝦"});assert.equal(limited.products.length,50);assert.equal(limited.truncated,true);assert.equal(f.arrived.writes.length,0);
 });
+await t("到貨搬移選單僅列未到貨商品，跨 D/G/J 且與一般商品快取隔離",()=>{
+ const f=fixture();f.notArr.data.push(mk(false,"未到貨","@客戶","待到芒果",1,100));
+ const row=f.notArr.data.at(-1);row[6]="待到蝦";row[9]="待到魚";
+ f.notArr.data.push(mk(false,"公告","@公告","公告品",1,1),mk(false,"未到貨","","空白客戶品",1,1));
+ f.post({action:"products",q:""});
+ const r=f.post({action:"products",q:"",tab:"notArrived"});
+ assert.ok(r.products.includes("待到芒果"));assert.ok(r.products.includes("待到蝦"));assert.ok(r.products.includes("待到魚"));
+ assert.equal(r.products.includes("公告品"),false);assert.equal(r.products.includes("空白客戶品"),false);assert.equal(r.products.includes("魚"),false);
+ assert.equal(f.post({action:"products",q:"",tab:"arrived"}).code,"BAD_TAB");
+ const moved=f.post({action:"create",tab:"notArrived",name:"新客戶",item:"新待到",qty:1,price:100,note:"",requestId:randomUUID()});assert.equal(moved.ok,true);assert.equal(f.cache.size,0);
+ assert.deepEqual(f.post({action:"products",q:"新待到",tab:"notArrived"}).products,["新待到"]);
+});
 await t("商品名稱快取不保存客戶資料，新增後立即失效並可找到新品項",()=>{
  const f=fixture();f.post({action:"products",q:""});assert.equal(f.cache.size,1);assert.equal([...f.cache.values()].join("").includes("測試甲"),false);
  const result=f.post({action:"create",tab:"arrived",name:"新客戶",item:"新品鱸魚",qty:1,price:100,note:"",requestId:randomUUID()});assert.equal(result.ok,true);assert.equal(f.cache.size,0);
@@ -234,6 +246,8 @@ await t("唯讀與商品路由：驗證分頁、限制欄位與回傳大小，�
  const response=async()=>new Response(JSON.stringify({ok:true,page:0,total:1,headers:["名稱"],rows:[["資料",...Array(20).fill("值")]],products:["蝦",12],secret:"private"}));
  const a=await call("GET","/api/groupbuy/sheet?tab=arrived&page=0",undefined,env,response);assert.equal(a.out.rows[0].length,16);assert.equal("secret" in a.out,false);
  const b=await call("GET","/api/groupbuy/products?q=蝦",undefined,env,response);assert.deepEqual(b.out.products,["蝦"]);
+ const pending=await call("GET","/api/groupbuy/products?q=蝦&tab=notArrived");assert.equal(pending.calls[0][1].tab,"notArrived");
+ assert.equal((await call("GET","/api/groupbuy/products?q=蝦&tab=arrived")).err.status,400);
  const picked=await call("GET","/api/groupbuy/sheet?tab=picked");assert.equal(picked.calls[0][1].tab,"picked");
  for(const path of ["/api/groupbuy/sheet?tab=other","/api/groupbuy/sheet?page=-1","/api/groupbuy/sheet?page=1.5","/api/groupbuy/products?q="+"a".repeat(201)])assert.equal((await call("GET",path)).err.status,400);
 });

@@ -22,7 +22,7 @@ export default function GroupbuyArrival({onMoved}:{onMoved:()=>void}){
   <button type="button" disabled={busy} aria-expanded={open} onClick={()=>setOpen(v=>!v)}>商品到貨・批次搬移</button>
   {open&&<div className="admin-card">
    <h2>將所選商品轉為已到貨</h2><p className="admin-hint">選擇完整商品名稱，只搬移這個商品所有客人的訂單。同列其他商品仍保留未到貨。請先核對名單，再確認搬移。</p>
-   {!preview?<form onSubmit={e=>{e.preventDefault();inspect()}}><GroupbuyProductInput value={item} disabled={busy} onChange={setItem}/><button disabled={busy||!item.trim()}>{busy?'正在讀取名單…':'預覽未到貨名單'}</button></form>:<>
+   {!preview?<form onSubmit={e=>{e.preventDefault();inspect()}}><GroupbuyProductInput pendingOnly value={item} disabled={busy} onChange={setItem}/><button disabled={busy||!item.trim()}>{busy?'正在讀取名單…':'預覽未到貨名單'}</button></form>:<>
     <h3>{preview.item}</h3><p className="gb-arrival-summary"><strong>{preview.count} 筆・{preview.qty} 份</strong><strong>合計 NT$ {preview.total.toLocaleString()}</strong></p>
     {preview.count>0?<><div className="gb-arrival-preview"><table><thead><tr><th>客人暱稱</th><th>數量</th><th>單價</th><th>小計</th></tr></thead><tbody>{preview.rows.map((r,i)=><tr key={r.row+':'+i}><td>{r.name}</td><td>{r.qty}</td><td>${r.price.toLocaleString()}</td><td>${r.subtotal.toLocaleString()}</td></tr>)}</tbody></table></div>
      <div className="actions">{!done&&<button type="button" className="primary" disabled={busy} onClick={move}>{busy?'正在同步搬移…':'確認全部轉為已到貨'}</button>}<button type="button" disabled={busy} onClick={copyNames}>一鍵複製全部暱稱（{preview.names.length} 位）</button></div>
